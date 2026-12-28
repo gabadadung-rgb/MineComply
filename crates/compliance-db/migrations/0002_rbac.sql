@@ -50,8 +50,20 @@ CREATE TABLE role_grant_bundles (
     created_hlc TEXT NOT NULL CHECK (length(trim(created_hlc)) > 0),
     PRIMARY KEY (tenant_id, bundle_id),
     FOREIGN KEY (tenant_id, user_id) REFERENCES users(tenant_id, user_id),
-    FOREIGN KEY (tenant_id, device_id) REFERENCES device_keys(tenant_id, device_id)
+    FOREIGN KEY (tenant_id, user_id, device_id) REFERENCES device_keys(tenant_id, user_id, device_id)
 );
+
+CREATE TRIGGER trg_role_grant_bundles_reject_revoked_device
+BEFORE INSERT ON role_grant_bundles
+WHEN EXISTS (
+    SELECT 1
+    FROM revoked_device_keys r
+    WHERE r.tenant_id = NEW.tenant_id
+      AND r.device_id = NEW.device_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'perangkat tercabut tidak boleh menerima RoleGrantBundle');
+END;
 
 CREATE TRIGGER trg_role_grant_bundles_no_update
 BEFORE UPDATE ON role_grant_bundles

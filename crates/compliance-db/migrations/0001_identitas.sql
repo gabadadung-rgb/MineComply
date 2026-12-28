@@ -54,8 +54,28 @@ CREATE TABLE device_keys (
     hlc_updated_at TEXT NOT NULL CHECK (length(trim(hlc_updated_at)) > 0),
     version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
     PRIMARY KEY (tenant_id, device_id),
+    UNIQUE (tenant_id, user_id, device_id),
     FOREIGN KEY (tenant_id, user_id) REFERENCES users(tenant_id, user_id)
 );
+
+CREATE TRIGGER trg_device_keys_immutable_identity
+BEFORE UPDATE ON device_keys
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.device_id != OLD.device_id
+  OR NEW.user_id != OLD.user_id
+  OR NEW.signing_algorithm_id != OLD.signing_algorithm_id
+  OR NEW.signing_public_key != OLD.signing_public_key
+  OR NEW.kem_algorithm_id != OLD.kem_algorithm_id
+  OR NEW.kem_public_key != OLD.kem_public_key
+BEGIN
+    SELECT RAISE(ABORT, 'identitas, pemilik, algorithm_id, atau kunci publik device_keys tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_device_keys_no_delete
+BEFORE DELETE ON device_keys
+BEGIN
+    SELECT RAISE(ABORT, 'device_keys tidak boleh dihapus atau ditimpa');
+END;
 
 CREATE TABLE recovery_kits (
     tenant_id TEXT NOT NULL,
@@ -72,6 +92,23 @@ CREATE TABLE recovery_kits (
     FOREIGN KEY (tenant_id) REFERENCES tenants(tenant_id),
     FOREIGN KEY (tenant_id, created_by_user_id) REFERENCES users(tenant_id, user_id)
 );
+
+CREATE TRIGGER trg_recovery_kits_immutable_identity
+BEFORE UPDATE ON recovery_kits
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.recovery_kit_id != OLD.recovery_kit_id
+  OR NEW.kem_algorithm_id != OLD.kem_algorithm_id
+  OR NEW.kem_public_key != OLD.kem_public_key
+  OR NEW.created_by_user_id != OLD.created_by_user_id
+BEGIN
+    SELECT RAISE(ABORT, 'identitas, pemilik, algorithm_id, atau kunci publik recovery_kits tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_recovery_kits_no_delete
+BEFORE DELETE ON recovery_kits
+BEGIN
+    SELECT RAISE(ABORT, 'recovery_kits tidak boleh dihapus atau ditimpa');
+END;
 
 CREATE TABLE revoked_device_keys (
     tenant_id TEXT NOT NULL,

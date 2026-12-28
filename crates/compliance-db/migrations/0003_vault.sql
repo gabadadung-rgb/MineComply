@@ -126,6 +126,22 @@ BEGIN
     SELECT RAISE(ABORT, 'active_key_version tidak boleh diisi sebelum kunci terbungkus ada');
 END;
 
+CREATE TRIGGER trg_vault_compartments_immutable_identity
+BEFORE UPDATE ON vault_compartments
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.site_id != OLD.site_id
+  OR NEW.compartment_id != OLD.compartment_id
+  OR NEW.dedup_key_id != OLD.dedup_key_id
+BEGIN
+    SELECT RAISE(ABORT, 'identitas atau dedup_key_id vault_compartments tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_vault_compartments_no_delete
+BEFORE DELETE ON vault_compartments
+BEGIN
+    SELECT RAISE(ABORT, 'vault_compartments tidak boleh dihapus atau ditimpa');
+END;
+
 CREATE TRIGGER trg_vault_compartments_check_active_on_update
 BEFORE UPDATE OF active_key_version ON vault_compartments
 WHEN NEW.active_key_version IS NOT NULL
@@ -140,19 +156,25 @@ BEGIN
           AND v.key_version = NEW.active_key_version
           AND v.status = 'Active'
     );
-    SELECT RAISE(ABORT, 'versi kunci belum memiliki kunci terbungkus')
+    SELECT RAISE(ABORT, 'versi kunci belum memiliki kunci terbungkus untuk Recovery Kit aktif')
     WHERE NOT EXISTS (
         SELECT 1
         FROM vault_wrapped_keys w
+        JOIN recovery_kits rk
+          ON rk.tenant_id = w.tenant_id
+         AND rk.recovery_kit_id = w.recovery_kit_id
         WHERE w.tenant_id = NEW.tenant_id
           AND w.site_id = NEW.site_id
           AND w.compartment_id = NEW.compartment_id
           AND w.key_version = NEW.active_key_version
+          AND w.recipient_kind = 'RecoveryKit'
+          AND rk.is_active = 1
     );
 END;
 
--- Trigger vault_key_versions: harus mulai dari Pending, tidak boleh aktif tanpa
--- kunci terbungkus, dan versi Retired tidak boleh berubah status lagi.
+-- Trigger vault_key_versions: harus mulai dari Pending, identitas & cipher_algorithm_id
+-- tidak boleh diubah, tidak boleh dihapus/ditimpa, hanya boleh Pending->Active,
+-- Active->Retired, atau Pending->Retired, dan Active wajib punya Recovery Kit aktif.
 CREATE TRIGGER trg_vault_key_versions_insert_pending
 BEFORE INSERT ON vault_key_versions
 WHEN NEW.status != 'Pending'
@@ -160,11 +182,32 @@ BEGIN
     SELECT RAISE(ABORT, 'versi kunci baru harus berstatus Pending');
 END;
 
-CREATE TRIGGER trg_vault_key_versions_retired_immutable
-BEFORE UPDATE OF status ON vault_key_versions
-WHEN OLD.status = 'Retired' AND NEW.status != 'Retired'
+CREATE TRIGGER trg_vault_key_versions_immutable_identity
+BEFORE UPDATE ON vault_key_versions
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.site_id != OLD.site_id
+  OR NEW.compartment_id != OLD.compartment_id
+  OR NEW.key_version != OLD.key_version
+  OR NEW.cipher_algorithm_id != OLD.cipher_algorithm_id
 BEGIN
-    SELECT RAISE(ABORT, 'versi kunci Retired tidak boleh diaktifkan kembali');
+    SELECT RAISE(ABORT, 'identitas atau cipher_algorithm_id vault_key_versions tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_vault_key_versions_no_delete
+BEFORE DELETE ON vault_key_versions
+BEGIN
+    SELECT RAISE(ABORT, 'vault_key_versions tidak boleh dihapus atau ditimpa');
+END;
+
+CREATE TRIGGER trg_vault_key_versions_status_transitions
+BEFORE UPDATE OF status ON vault_key_versions
+WHEN NEW.status != OLD.status
+ AND NOT (
+     (OLD.status = 'Pending' AND NEW.status IN ('Active', 'Retired'))
+     OR (OLD.status = 'Active' AND NEW.status = 'Retired')
+ )
+BEGIN
+    SELECT RAISE(ABORT, 'transisi status versi kunci tidak diizinkan');
 END;
 
 CREATE TRIGGER trg_vault_key_versions_require_wrapped_key
@@ -173,16 +216,52 @@ WHEN NEW.status = 'Active'
  AND NOT EXISTS (
      SELECT 1
      FROM vault_wrapped_keys w
+     JOIN recovery_kits rk
+       ON rk.tenant_id = w.tenant_id
+      AND rk.recovery_kit_id = w.recovery_kit_id
      WHERE w.tenant_id = NEW.tenant_id
        AND w.site_id = NEW.site_id
        AND w.compartment_id = NEW.compartment_id
        AND w.key_version = NEW.key_version
+       AND w.recipient_kind = 'RecoveryKit'
+       AND rk.is_active = 1
  )
 BEGIN
-    SELECT RAISE(ABORT, 'versi kunci belum memiliki kunci terbungkus');
+    SELECT RAISE(ABORT, 'versi kunci belum memiliki kunci terbungkus untuk Recovery Kit aktif');
 END;
 
--- Append-only pada vault_wrapped_keys dan document_vault.
+-- Validasi & append-only pada vault_wrapped_keys.
+CREATE TRIGGER trg_vault_wrapped_keys_check_insert
+BEFORE INSERT ON vault_wrapped_keys
+BEGIN
+    SELECT RAISE(ABORT, 'pembungkus bukan pemegang kunci kompartemen')
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM compartment_key_holders h
+        WHERE h.tenant_id = NEW.tenant_id
+          AND h.site_id = NEW.site_id
+          AND h.compartment_id = NEW.compartment_id
+          AND h.user_id = NEW.wrapped_by_user_id
+    );
+    SELECT RAISE(ABORT, 'perangkat penerima tercabut')
+    WHERE NEW.recipient_kind = 'Device'
+      AND EXISTS (
+          SELECT 1
+          FROM revoked_device_keys r
+          WHERE r.tenant_id = NEW.tenant_id
+            AND r.device_id = NEW.recipient_device_id
+      );
+    SELECT RAISE(ABORT, 'perangkat penerima nonaktif')
+    WHERE NEW.recipient_kind = 'Device'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM device_keys d
+          WHERE d.tenant_id = NEW.tenant_id
+            AND d.device_id = NEW.recipient_device_id
+            AND d.is_active = 1
+      );
+END;
+
 CREATE TRIGGER trg_vault_wrapped_keys_no_update
 BEFORE UPDATE ON vault_wrapped_keys
 BEGIN
