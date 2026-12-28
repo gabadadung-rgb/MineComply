@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/compliance-domain"]
+members = ["crates/compliance-domain", "crates/compliance-db"]
 resolver = "3"
 
 [workspace.package]
@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 petgraph = { version = "=0.8.3", default-features = false, features = ["std", "graphmap"] }
 proptest = "=1.12.0"
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 thiserror = "=2.0.21"
 uuid = { version = "=1.29.3", features = ["v7"] }
 
