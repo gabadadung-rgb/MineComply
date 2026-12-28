@@ -1,0 +1,7 @@
+disallowed-types = [
+    { path = "f32", reason = "angka legal wajib integer berskala" },
+    { path = "f64", reason = "angka legal wajib integer berskala" },
+]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

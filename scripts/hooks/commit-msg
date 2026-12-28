@@ -1,0 +1,5 @@
+#!/bin/sh
+if grep -qiE '^co-authored-by:|generated with' "$1"; then
+  echo "Commit ditolak: atribusi co-author/AI dilarang." >&2
+  exit 1
+fi

@@ -1,0 +1,24 @@
+[workspace]
+members = ["crates/compliance-domain"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[workspace.dependencies]
+petgraph = { version = "=0.8.3", default-features = false, features = ["std", "graphmap"] }
+proptest = "=1.12.0"
+thiserror = "=2.0.21"
+uuid = { version = "=1.29.3", features = ["v7"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+float_arithmetic = "deny"
+disallowed_types = "deny"
