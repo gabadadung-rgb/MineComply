@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gates:
+    name: Gates (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check PR commit messages
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          mapfile -t commits < <(git rev-list "${BASE_SHA}..${HEAD_SHA}")
+          if [ "${#commits[@]}" -eq 0 ]; then
+            echo "Tidak ada commit pada rentang PR ${BASE_SHA}..${HEAD_SHA}" >&2
+            exit 1
+          fi
+
+          failed=0
+          for sha in "${commits[@]}"; do
+            msg_file="$tmp/${sha}.msg"
+            git log -1 --format=%B "$sha" >"$msg_file"
+            if ! sh scripts/hooks/commit-msg "$msg_file"; then
+              echo "Commit ${sha} melanggar scripts/hooks/commit-msg" >&2
+              failed=1
+            fi
+          done
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Semua ${#commits[@]} commit di PR lolos pemeriksaan commit-msg."
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          version="$(rustc --version)"
+          echo "$version"
+          case "$version" in
+            "rustc 1.97.1 "*) ;;
+            *)
+              echo "Versi rustc tidak sesuai rust-toolchain.toml (harus 1.97.1): $version" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Install cargo-deny 0.22.3 (verified SHA-256)
+        env:
+          DENY_VERSION: "0.22.3"
+          DENY_ARCHIVE: "cargo-deny-0.22.3-x86_64-pc-windows-msvc.tar.gz"
+          DENY_SHA256: "244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cargo-deny"
+          cd "$RUNNER_TEMP/cargo-deny"
+
+          url="https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/${DENY_ARCHIVE}"
+          curl -fsSL "$url" -o "$DENY_ARCHIVE"
+          printf '%s  %s\n' "$DENY_SHA256" "$DENY_ARCHIVE" | sha256sum -c -
+
+          mkdir -p bin
+          tar -xzf "$DENY_ARCHIVE" --strip-components=1 -C bin
+          if [ ! -f bin/cargo-deny.exe ]; then
+            echo "cargo-deny.exe tidak ditemukan setelah ekstraksi" >&2
+            exit 1
+          fi
+
+          win_bin="$(cd bin && pwd -W)"
+          echo "$win_bin" >>"$GITHUB_PATH"
+          echo "cargo-deny dipasang di: $win_bin"
+
+      - name: Run gates
+        run: bash scripts/gates.sh
