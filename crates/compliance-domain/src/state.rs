@@ -283,6 +283,7 @@ pub struct ExpeditedStart {
     pub reason: RequiredText,
     pub authorized_by: UserId,
     pub authorization_form: AuthorizationForm,
+    pub authorization_evidence: Option<DocumentId>,
     pub area: RequiredText,
     pub actual_start_at: Timestamp,
     pub recorded_at: Timestamp,
@@ -306,10 +307,15 @@ impl ExpeditedWork {
     pub const DEFAULT_DEADLINE_DAYS: u16 = 7;
 
     /// Setiap pemeriksaan harus `Terpenuhi` dan dilakukan paling lambat saat
-    /// pekerjaan mulai.
+    /// pekerjaan mulai. Izin `Tertulis` wajib membawa bukti saat mulai.
     pub fn start(start: ExpeditedStart) -> Result<Self, DomainError> {
         if start.actual_start_at > start.recorded_at || start.deadline_days == 0 {
             return Err(DomainError::InvalidPeriod);
+        }
+        if start.authorization_form == AuthorizationForm::Tertulis
+            && start.authorization_evidence.is_none()
+        {
+            return Err(DomainError::MissingAuthorizationEvidence);
         }
         let spatial = match start.land_impact {
             LandImpact::None => None,
@@ -340,17 +346,43 @@ impl ExpeditedWork {
         self.state
     }
 
-    /// Fakta saat mulai, termasuk bukti. Tidak bisa diubah.
+    /// Fakta saat mulai, termasuk bukti. Bukti lisan yang awalnya kosong boleh
+    /// dilengkapi satu kali lewat [`Self::attach_authorization_evidence`].
     #[must_use]
     pub fn facts(&self) -> &ExpeditedStart {
         &self.start
+    }
+
+    #[must_use]
+    pub fn authorization_evidence(&self) -> Option<DocumentId> {
+        self.start.authorization_evidence
+    }
+
+    /// Melampirkan bukti pemberi izin susulan (misalnya izin lisan).
+    /// Boleh saat `Berjalan` atau `Dihentikan`, selama bukti masih kosong.
+    pub fn attach_authorization_evidence(
+        &mut self,
+        evidence: DocumentId,
+    ) -> Result<(), DomainError> {
+        if !matches!(
+            self.state,
+            ExpeditedState::Berjalan | ExpeditedState::Dihentikan
+        ) || self.start.authorization_evidence.is_some()
+        {
+            return Err(DomainError::InvalidTransition);
+        }
+        self.start.authorization_evidence = Some(evidence);
+        Ok(())
     }
 
     pub fn submit(&mut self, on: Day) -> Result<(), DomainError> {
         if self.state != ExpeditedState::Berjalan {
             return Err(DomainError::InvalidTransition);
         }
-        if on < self.start.timezone.day_of(self.start.actual_start_at)? {
+        if self.start.authorization_evidence.is_none() {
+            return Err(DomainError::MissingAuthorizationEvidence);
+        }
+        if on < self.start_day()? {
             return Err(DomainError::InvalidPeriod);
         }
         self.state = ExpeditedState::Diajukan;
@@ -377,6 +409,9 @@ impl ExpeditedWork {
         ) {
             return Err(DomainError::InvalidTransition);
         }
+        if on < self.start_day()? {
+            return Err(DomainError::InvalidPeriod);
+        }
         self.state = ExpeditedState::Dihentikan;
         self.stopped_on = Some(on);
         Ok(())
@@ -387,6 +422,10 @@ impl ExpeditedWork {
     #[must_use]
     pub fn is_late(&self, today: Day) -> bool {
         self.submitted_on.or(self.stopped_on).unwrap_or(today) > self.due
+    }
+
+    fn start_day(&self) -> Result<Day, DomainError> {
+        self.start.timezone.day_of(self.start.actual_start_at)
     }
 }
 

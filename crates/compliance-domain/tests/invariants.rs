@@ -122,6 +122,7 @@ fn start_input() -> Result<ExpeditedStart, DomainError> {
         reason: RequiredText::new("Perbaikan tanggul jebol")?,
         authorized_by: UserId::generate(),
         authorization_form: AuthorizationForm::Lisan,
+        authorization_evidence: None,
         area: RequiredText::new("Pit A")?,
         actual_start_at: Timestamp(10 * DAY_MS),
         recorded_at: Timestamp(11 * DAY_MS),
@@ -190,6 +191,7 @@ fn k2a_pemeriksaan_wajib_sebelum_mulai() -> TestResult {
 
 #[test]
 fn k2a_transisi_dan_keterlambatan() -> TestResult {
+    let bukti_izin = DocumentId::generate();
     let mut work = ExpeditedWork::start(start_input()?)?;
     assert!(!work.is_late(Day(17)));
     assert!(work.is_late(Day(18)));
@@ -197,6 +199,7 @@ fn k2a_transisi_dan_keterlambatan() -> TestResult {
         work.formalize(Authority::Final),
         Err(DomainError::InvalidTransition)
     );
+    work.attach_authorization_evidence(bukti_izin)?;
     // Mulai pada hari ke-10: pengajuan hari ke-9 ditolak.
     assert_eq!(work.submit(Day(9)), Err(DomainError::InvalidPeriod));
     assert_eq!(work.state(), ExpeditedState::Berjalan);
@@ -207,11 +210,15 @@ fn k2a_transisi_dan_keterlambatan() -> TestResult {
     );
     assert_eq!(work.state(), ExpeditedState::Diajukan);
     work.formalize(Authority::Final)?;
-    let mut hari_sama = ExpeditedWork::start(start_input()?)?;
+    let mut hari_sama = ExpeditedWork::start(ExpeditedStart {
+        authorization_evidence: Some(bukti_izin),
+        ..start_input()?
+    })?;
     hari_sama.submit(Day(10))?;
     assert!(!work.is_late(Day(100)));
     assert_eq!(work.stop(Day(100)), Err(DomainError::InvalidTransition));
 
+    // Penghentian tidak terhalang oleh bukti izin yang belum ada.
     let mut langsung = ExpeditedWork::start(start_input()?)?;
     langsung.stop(Day(20))?;
     assert_eq!(langsung.state(), ExpeditedState::Dihentikan);
@@ -220,6 +227,140 @@ fn k2a_transisi_dan_keterlambatan() -> TestResult {
         langsung.submit(Day(21)),
         Err(DomainError::InvalidTransition)
     );
+    Ok(())
+}
+
+#[test]
+fn k2a_penghentian_tidak_boleh_sebelum_mulai() -> TestResult {
+    let mut berjalan = ExpeditedWork::start(start_input()?)?;
+    assert_eq!(berjalan.stop(Day(9)), Err(DomainError::InvalidPeriod));
+    assert_eq!(berjalan.state(), ExpeditedState::Berjalan);
+    berjalan.stop(Day(10))?;
+    assert_eq!(berjalan.state(), ExpeditedState::Dihentikan);
+
+    let mut diajukan = ExpeditedWork::start(ExpeditedStart {
+        authorization_evidence: Some(DocumentId::generate()),
+        ..start_input()?
+    })?;
+    diajukan.submit(Day(10))?;
+    assert_eq!(diajukan.stop(Day(9)), Err(DomainError::InvalidPeriod));
+    assert_eq!(diajukan.state(), ExpeditedState::Diajukan);
+    diajukan.stop(Day(11))?;
+    assert_eq!(diajukan.state(), ExpeditedState::Dihentikan);
+
+    for (zona, jam) in [
+        (SiteTimezone::Wib, 7),
+        (SiteTimezone::Wita, 8),
+        (SiteTimezone::Wit, 9),
+    ] {
+        // Awal hari ke-10 menurut zona waktu site, dalam UTC.
+        let awal_hari_10 = 10 * DAY_MS - jam * 3_600_000;
+        let mut kerja = ExpeditedWork::start(ExpeditedStart {
+            actual_start_at: Timestamp(awal_hari_10),
+            recorded_at: Timestamp(awal_hari_10),
+            timezone: zona,
+            permit_check: proof(awal_hari_10, CheckResult::Terpenuhi),
+            ..start_input()?
+        })?;
+        assert_eq!(kerja.stop(Day(9)), Err(DomainError::InvalidPeriod));
+        assert_eq!(kerja.state(), ExpeditedState::Berjalan);
+        kerja.stop(Day(10))?;
+        assert_eq!(kerja.state(), ExpeditedState::Dihentikan);
+
+        // 1 ms sebelumnya masih hari ke-9 di zona waktu site.
+        let akhir_hari_9 = awal_hari_10 - 1;
+        let mut kerja_hari_9 = ExpeditedWork::start(ExpeditedStart {
+            actual_start_at: Timestamp(akhir_hari_9),
+            recorded_at: Timestamp(akhir_hari_9),
+            timezone: zona,
+            permit_check: proof(akhir_hari_9, CheckResult::Terpenuhi),
+            ..start_input()?
+        })?;
+        kerja_hari_9.stop(Day(9))?;
+        assert_eq!(kerja_hari_9.state(), ExpeditedState::Dihentikan);
+    }
+    Ok(())
+}
+
+#[test]
+fn k2a_bukti_pemberi_izin_tertulis_dan_lisan() -> TestResult {
+    let bukti_awal = DocumentId::generate();
+    let bukti_lain = DocumentId::generate();
+
+    // Tertulis wajib membawa bukti saat start.
+    let tertulis_tanpa_bukti = ExpeditedStart {
+        authorization_form: AuthorizationForm::Tertulis,
+        authorization_evidence: None,
+        ..start_input()?
+    };
+    assert_eq!(
+        ExpeditedWork::start(tertulis_tanpa_bukti),
+        Err(DomainError::MissingAuthorizationEvidence)
+    );
+    let mut tertulis = ExpeditedWork::start(ExpeditedStart {
+        authorization_form: AuthorizationForm::Tertulis,
+        authorization_evidence: Some(bukti_awal),
+        ..start_input()?
+    })?;
+    assert_eq!(tertulis.authorization_evidence(), Some(bukti_awal));
+    assert_eq!(
+        tertulis.attach_authorization_evidence(bukti_lain),
+        Err(DomainError::InvalidTransition)
+    );
+    assert_eq!(tertulis.authorization_evidence(), Some(bukti_awal));
+    tertulis.submit(Day(10))?;
+    assert_eq!(tertulis.state(), ExpeditedState::Diajukan);
+
+    // Lisan boleh mulai tanpa bukti, tetapi wajib ada sebelum atau saat submit.
+    let mut lisan = ExpeditedWork::start(start_input()?)?;
+    assert_eq!(lisan.authorization_evidence(), None);
+    assert_eq!(
+        lisan.submit(Day(10)),
+        Err(DomainError::MissingAuthorizationEvidence)
+    );
+    assert_eq!(lisan.state(), ExpeditedState::Berjalan);
+    lisan.attach_authorization_evidence(bukti_awal)?;
+    assert_eq!(lisan.authorization_evidence(), Some(bukti_awal));
+    assert_eq!(
+        lisan.facts().authorization_evidence,
+        lisan.authorization_evidence()
+    );
+    assert_eq!(
+        lisan.attach_authorization_evidence(bukti_lain),
+        Err(DomainError::InvalidTransition)
+    );
+    assert_eq!(lisan.authorization_evidence(), Some(bukti_awal));
+    lisan.submit(Day(10))?;
+    assert_eq!(lisan.state(), ExpeditedState::Diajukan);
+    assert_eq!(
+        lisan.attach_authorization_evidence(bukti_lain),
+        Err(DomainError::InvalidTransition)
+    );
+
+    // Lisan yang langsung membawa bukti saat start bisa langsung submit.
+    let mut lisan_langsung = ExpeditedWork::start(ExpeditedStart {
+        authorization_evidence: Some(bukti_awal),
+        ..start_input()?
+    })?;
+    lisan_langsung.submit(Day(10))?;
+    assert_eq!(lisan_langsung.state(), ExpeditedState::Diajukan);
+
+    // Bukti kosong boleh disusulkan saat Dihentikan, tetapi tetap tidak boleh ditimpa.
+    let mut dihentikan = ExpeditedWork::start(start_input()?)?;
+    dihentikan.stop(Day(10))?;
+    assert_eq!(dihentikan.state(), ExpeditedState::Dihentikan);
+    assert_eq!(dihentikan.authorization_evidence(), None);
+    dihentikan.attach_authorization_evidence(bukti_awal)?;
+    assert_eq!(dihentikan.authorization_evidence(), Some(bukti_awal));
+    assert_eq!(
+        dihentikan.facts().authorization_evidence,
+        dihentikan.authorization_evidence()
+    );
+    assert_eq!(
+        dihentikan.attach_authorization_evidence(bukti_lain),
+        Err(DomainError::InvalidTransition)
+    );
+    assert_eq!(dihentikan.authorization_evidence(), Some(bukti_awal));
     Ok(())
 }
 
