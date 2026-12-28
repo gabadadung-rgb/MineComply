@@ -135,4 +135,5 @@ Jika bertentangan dengan bagian di atas, bagian ini yang berlaku.
 * Izin yang sudah diaktifkan tetapi `valid_from` belum tiba berstatus `BelumBerlaku` (dihitung, tidak disimpan).
 * K2A: hanya otoritas final (K2) yang boleh menetapkan `Diformalkan`.
 * K2A: pemohon, alasan, pemberi izin beserta bentuknya (lisan/tertulis), dan area wajib diisi saat mulai.
-* K2A: tanggal pengajuan tidak boleh sebelum tanggal mulai menurut zona waktu *site*.
+* K2A: tanggal pengajuan dan tanggal penghentian tidak boleh sebelum tanggal mulai menurut zona waktu *site*.
+* K2A: bukti pemberi izin wajib saat mulai bila berbentuk **tertulis**. Bila berbentuk **lisan**, bukti boleh menyusul, tetapi wajib ada sebelum atau saat pengajuan formal (`submit`). Penghentian tetap boleh dilakukan tanpa bukti; bukti yang masih kosong boleh disusulkan saat `Berjalan` atau `Dihentikan`, dan bukti yang sudah tercatat tidak bisa ditimpa.

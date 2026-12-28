@@ -12,6 +12,8 @@ pub enum DomainError {
     VerifierIsSubmitter,
     #[error("pemeriksaan wajib belum terpenuhi sebelum pekerjaan dimulai")]
     ClearanceNotMet,
+    #[error("bukti pemberi izin wajib dilampirkan")]
+    MissingAuthorizationEvidence,
     #[error("keputusan merujuk revisi atau isi yang sudah usang")]
     StaleDecision,
     #[error("hanya otoritas yang boleh menetapkan status final")]

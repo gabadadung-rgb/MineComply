@@ -3,7 +3,7 @@
 Acuan desain: `Arsitektur.md`. Aturan kerja agent: `AGENTS.md`.
 Dokumen ini satu-satunya sumber untuk urutan dan status pekerjaan.
 
-**Posisi sekarang:** Langkah Awal selesai dikodekan dan CI GitHub Actions (`windows-latest`) lulus `scripts/gates.sh`. Skema database v1 belum dibuat. Perbarui baris ini setiap kali irisan selesai.
+**Posisi sekarang:** Langkah Awal, CI GitHub Actions (`windows-latest`), dan aturan K2A (validasi tanggal `stop` dan bukti pemberi izin) di `compliance-domain` selesai. Skema database v1 belum dibuat. Perbarui baris ini setiap kali irisan selesai.
 
 **Cara kerja:** tiap irisan (*slice*) dikerjakan utuh dari UI sampai database, bisa didemokan, dan lulus `scripts/gates.sh` sebelum lanjut. Satu irisan aktif pada satu waktu.
 
