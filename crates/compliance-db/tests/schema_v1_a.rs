@@ -895,3 +895,215 @@ fn penegakan_review_pr4_immutability_pemegang_recovery_dan_kepemilikan() -> Test
     )?;
     Ok(())
 }
+
+#[test]
+fn penegakan_butir_7_tabel_master_assignment_dan_key_holders() -> TestResult {
+    let conn = setup()?;
+    seed_base(&conn)?;
+    seed_active_compartment(&conn)?;
+
+    let u1_b = "01940000-0000-7000-8000-000000000023";
+    let t_kosong = "01940000-0000-7000-8000-000000000003";
+    let r2 = "01940000-0000-7000-8000-000000000052";
+    conn.execute(
+        "INSERT INTO tenants (tenant_id, name, origin_device_id, hlc_updated_at) VALUES (?1, 'Kosong', ?2, ?3)",
+        (t_kosong, D1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO users (tenant_id, user_id, display_name, origin_device_id, hlc_updated_at) VALUES (?1, ?2, 'User 1B', ?3, ?4)",
+        (T1, u1_b, D1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO roles (tenant_id, role_id, name, permissions_json, origin_device_id, hlc_updated_at) VALUES (?1, ?2, 'KTT', '[\"permit:activate\"]', ?3, ?4)",
+        (T1, R1, D1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO roles (tenant_id, role_id, name, permissions_json, origin_device_id, hlc_updated_at) VALUES (?1, ?2, 'Manager', '[]', ?3, ?4)",
+        (T1, r2, D1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO user_role_assignments (tenant_id, assignment_id, user_id, role_id, site_id, category_scope, valid_from_day, valid_until_day, delegated_from_user_id, origin_device_id, hlc_updated_at) \
+         VALUES (?1, 'a-lock', ?2, ?3, ?4, 'ALL', 10, NULL, NULL, ?5, ?6)",
+        (T1, U1, R1, S1, D1, HLC),
+    )?;
+
+    // tenants
+    assert!(
+        conn.execute(
+            "UPDATE tenants SET tenant_id = 't-ubah' WHERE tenant_id = ?1",
+            [t_kosong],
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute("DELETE FROM tenants WHERE tenant_id = ?1", [t_kosong])
+            .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT OR REPLACE INTO tenants (tenant_id, name, origin_device_id, hlc_updated_at) VALUES (?1, 'Timpa', ?2, ?3)",
+            (t_kosong, D1, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE tenants SET name = 'Tenant Baru', expedited_deadline_days = 10 WHERE tenant_id = ?1",
+        [t_kosong],
+    )?;
+
+    // sites (termasuk larangan ubah timezone)
+    assert!(
+        conn.execute(
+            "UPDATE sites SET site_id = 's-ubah' WHERE tenant_id = ?1 AND site_id = ?2",
+            (T1, S2),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE sites SET timezone = 'Wit' WHERE tenant_id = ?1 AND site_id = ?2",
+            (T1, S2),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "DELETE FROM sites WHERE tenant_id = ?1 AND site_id = ?2",
+            (T1, S2),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT OR REPLACE INTO sites (tenant_id, site_id, name, timezone, origin_device_id, hlc_updated_at) VALUES (?1, ?2, 'Timpa', 'Wit', ?3, ?4)",
+            (T1, S2, D1, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE sites SET name = 'Site Dua Baru' WHERE tenant_id = ?1 AND site_id = ?2",
+        (T1, S2),
+    )?;
+
+    // users
+    assert!(
+        conn.execute(
+            "UPDATE users SET user_id = 'u-ubah' WHERE tenant_id = ?1 AND user_id = ?2",
+            (T1, u1_b),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "DELETE FROM users WHERE tenant_id = ?1 AND user_id = ?2",
+            (T1, u1_b),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT OR REPLACE INTO users (tenant_id, user_id, display_name, origin_device_id, hlc_updated_at) VALUES (?1, ?2, 'Timpa', ?3, ?4)",
+            (T1, u1_b, D1, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE users SET is_active = 0 WHERE tenant_id = ?1 AND user_id = ?2",
+        (T1, u1_b),
+    )?;
+
+    // roles
+    assert!(
+        conn.execute(
+            "UPDATE roles SET role_id = 'r-ubah' WHERE tenant_id = ?1 AND role_id = ?2",
+            (T1, r2),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "DELETE FROM roles WHERE tenant_id = ?1 AND role_id = ?2",
+            (T1, r2),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT OR REPLACE INTO roles (tenant_id, role_id, name, permissions_json, origin_device_id, hlc_updated_at) VALUES (?1, ?2, 'Timpa', '[]', ?3, ?4)",
+            (T1, r2, D1, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE roles SET name = 'Manager Baru' WHERE tenant_id = ?1 AND role_id = ?2",
+        (T1, r2),
+    )?;
+
+    // user_role_assignments
+    for sql in [
+        "UPDATE user_role_assignments SET user_id = ?2 WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+        "UPDATE user_role_assignments SET role_id = ?2 WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+        "UPDATE user_role_assignments SET site_id = ?2 WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+        "UPDATE user_role_assignments SET category_scope = ?2 WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+        "UPDATE user_role_assignments SET valid_from_day = ?2 WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+        "UPDATE user_role_assignments SET delegated_from_user_id = ?2 WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+    ] {
+        let param: &str = if sql.contains("role_id") {
+            r2
+        } else if sql.contains("site_id") {
+            S2
+        } else if sql.contains("category_scope") {
+            "LEGAL"
+        } else if sql.contains("valid_from_day") {
+            "11"
+        } else {
+            u1_b
+        };
+        assert!(
+            conn.execute(sql, (T1, param)).is_err(),
+            "gagal menolak: {sql}"
+        );
+    }
+    assert!(
+        conn.execute(
+            "DELETE FROM user_role_assignments WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+            [T1],
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT OR REPLACE INTO user_role_assignments (tenant_id, assignment_id, user_id, role_id, site_id, category_scope, valid_from_day, valid_until_day, delegated_from_user_id, origin_device_id, hlc_updated_at) \
+             VALUES (?1, 'a-lock', ?2, ?3, ?4, 'ALL', 10, 15, NULL, ?5, ?6)",
+            (T1, U1, R1, S1, D1, HLC),
+        )
+        .is_err()
+    );
+    // Pencabutan lewat valid_until_day tetap diizinkan.
+    conn.execute(
+        "UPDATE user_role_assignments SET valid_until_day = 15 WHERE tenant_id = ?1 AND assignment_id = 'a-lock'",
+        [T1],
+    )?;
+
+    // compartment_key_holders: UPDATE identitas & REPLACE ditolak, DELETE tetap boleh.
+    assert!(
+        conn.execute(
+            "UPDATE compartment_key_holders SET user_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND compartment_id = ?3 AND user_id = ?5",
+            (T1, S1, C1, u1_b, U1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT OR REPLACE INTO compartment_key_holders (tenant_id, site_id, compartment_id, user_id, assigned_at_ms, origin_device_id, hlc_updated_at) \
+             VALUES (?1, ?2, ?3, ?4, 1700000099999, ?5, ?6)",
+            (T1, S1, C1, U1, D1, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "DELETE FROM compartment_key_holders WHERE tenant_id = ?1 AND site_id = ?2 AND compartment_id = ?3 AND user_id = ?4",
+        (T1, S1, C1, U1),
+    )?;
+    Ok(())
+}

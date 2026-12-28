@@ -14,6 +14,20 @@ CREATE TABLE roles (
     FOREIGN KEY (tenant_id) REFERENCES tenants(tenant_id)
 );
 
+CREATE TRIGGER trg_roles_immutable_identity
+BEFORE UPDATE ON roles
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.role_id != OLD.role_id
+BEGIN
+    SELECT RAISE(ABORT, 'identitas roles tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_roles_no_delete
+BEFORE DELETE ON roles
+BEGIN
+    SELECT RAISE(ABORT, 'roles tidak boleh dihapus atau ditimpa');
+END;
+
 CREATE TABLE user_role_assignments (
     tenant_id TEXT NOT NULL,
     assignment_id TEXT NOT NULL CHECK (length(trim(assignment_id)) > 0),
@@ -34,6 +48,26 @@ CREATE TABLE user_role_assignments (
     FOREIGN KEY (tenant_id, site_id) REFERENCES sites(tenant_id, site_id),
     FOREIGN KEY (tenant_id, delegated_from_user_id) REFERENCES users(tenant_id, user_id)
 );
+
+CREATE TRIGGER trg_user_role_assignments_immutable_fields
+BEFORE UPDATE ON user_role_assignments
+WHEN NEW.tenant_id IS NOT OLD.tenant_id
+  OR NEW.assignment_id IS NOT OLD.assignment_id
+  OR NEW.user_id IS NOT OLD.user_id
+  OR NEW.role_id IS NOT OLD.role_id
+  OR NEW.site_id IS NOT OLD.site_id
+  OR NEW.category_scope IS NOT OLD.category_scope
+  OR NEW.valid_from_day IS NOT OLD.valid_from_day
+  OR NEW.delegated_from_user_id IS NOT OLD.delegated_from_user_id
+BEGIN
+    SELECT RAISE(ABORT, 'identitas dan cakupan user_role_assignments tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_user_role_assignments_no_delete
+BEFORE DELETE ON user_role_assignments
+BEGIN
+    SELECT RAISE(ABORT, 'user_role_assignments tidak boleh dihapus atau ditimpa');
+END;
 
 CREATE TABLE role_grant_bundles (
     tenant_id TEXT NOT NULL,

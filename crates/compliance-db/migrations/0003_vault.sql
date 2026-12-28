@@ -36,6 +36,32 @@ CREATE TABLE compartment_key_holders (
     FOREIGN KEY (tenant_id, user_id) REFERENCES users(tenant_id, user_id)
 );
 
+-- DELETE pada compartment_key_holders tetap diizinkan (pencatatan pencabutan masuk PR-D),
+-- tetapi UPDATE identitas dan INSERT OR REPLACE ditolak.
+CREATE TRIGGER trg_compartment_key_holders_no_replace
+BEFORE INSERT ON compartment_key_holders
+WHEN EXISTS (
+    SELECT 1
+    FROM compartment_key_holders h
+    WHERE h.tenant_id = NEW.tenant_id
+      AND h.site_id = NEW.site_id
+      AND h.compartment_id = NEW.compartment_id
+      AND h.user_id = NEW.user_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'compartment_key_holders tidak boleh ditimpa lewat REPLACE');
+END;
+
+CREATE TRIGGER trg_compartment_key_holders_immutable_identity
+BEFORE UPDATE ON compartment_key_holders
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.site_id != OLD.site_id
+  OR NEW.compartment_id != OLD.compartment_id
+  OR NEW.user_id != OLD.user_id
+BEGIN
+    SELECT RAISE(ABORT, 'identitas compartment_key_holders tidak boleh diubah');
+END;
+
 CREATE TABLE vault_key_versions (
     tenant_id TEXT NOT NULL,
     site_id TEXT NOT NULL,

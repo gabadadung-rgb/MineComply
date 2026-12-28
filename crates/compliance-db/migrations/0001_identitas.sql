@@ -14,6 +14,19 @@ CREATE TABLE tenants (
     version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)
 );
 
+CREATE TRIGGER trg_tenants_immutable_identity
+BEFORE UPDATE ON tenants
+WHEN NEW.tenant_id != OLD.tenant_id
+BEGIN
+    SELECT RAISE(ABORT, 'identitas tenants tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_tenants_no_delete
+BEFORE DELETE ON tenants
+BEGIN
+    SELECT RAISE(ABORT, 'tenants tidak boleh dihapus atau ditimpa');
+END;
+
 CREATE TABLE sites (
     tenant_id TEXT NOT NULL,
     site_id TEXT NOT NULL CHECK (length(trim(site_id)) > 0),
@@ -27,6 +40,21 @@ CREATE TABLE sites (
     FOREIGN KEY (tenant_id) REFERENCES tenants(tenant_id)
 );
 
+CREATE TRIGGER trg_sites_immutable_identity
+BEFORE UPDATE ON sites
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.site_id != OLD.site_id
+  OR NEW.timezone != OLD.timezone
+BEGIN
+    SELECT RAISE(ABORT, 'identitas atau timezone sites tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_sites_no_delete
+BEFORE DELETE ON sites
+BEGIN
+    SELECT RAISE(ABORT, 'sites tidak boleh dihapus atau ditimpa');
+END;
+
 CREATE TABLE users (
     tenant_id TEXT NOT NULL,
     user_id TEXT NOT NULL CHECK (length(trim(user_id)) > 0),
@@ -39,6 +67,20 @@ CREATE TABLE users (
     PRIMARY KEY (tenant_id, user_id),
     FOREIGN KEY (tenant_id) REFERENCES tenants(tenant_id)
 );
+
+CREATE TRIGGER trg_users_immutable_identity
+BEFORE UPDATE ON users
+WHEN NEW.tenant_id != OLD.tenant_id
+  OR NEW.user_id != OLD.user_id
+BEGIN
+    SELECT RAISE(ABORT, 'identitas users tidak boleh diubah');
+END;
+
+CREATE TRIGGER trg_users_no_delete
+BEFORE DELETE ON users
+BEGIN
+    SELECT RAISE(ABORT, 'users tidak boleh dihapus atau ditimpa');
+END;
 
 CREATE TABLE device_keys (
     tenant_id TEXT NOT NULL,
