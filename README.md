@@ -12,3 +12,4 @@ cargo install cargo-deny --version 0.22.3 --locked
 bash scripts/install-hooks.sh
 bash scripts/gates.sh
 ```
+
