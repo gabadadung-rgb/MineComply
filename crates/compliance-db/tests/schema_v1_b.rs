@@ -784,3 +784,190 @@ fn dokumen_nomor_surat_pengiriman_dan_tanda_terima() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn penegakan_review_pr5_kunci_transisi_dan_konsistensi() -> TestResult {
+    let conn = setup()?;
+    seed_base(&conn)?;
+
+    // 3. permits: setelah keluar Draft, title & category_code terkunci; source_vault_file_id boleh diisi sekali dari NULL.
+    conn.execute(
+        "INSERT INTO permits (tenant_id, site_id, permit_id, permit_number, category_code, title, state, valid_from_day, source_vault_file_id, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'SK-010', 'IUP', 'Izin Awal', 'Draft', 1, NULL, ?4, ?5)",
+        (T1, S1, P1, D1, HLC),
+    )?;
+    conn.execute(
+        "UPDATE permits SET state = 'Active' WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+        (T1, S1, P1),
+    )?;
+    assert!(
+        conn.execute(
+            "UPDATE permits SET title = 'Izin Ubah' WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+            (T1, S1, P1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE permits SET category_code = 'PPKH' WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+            (T1, S1, P1),
+        )
+        .is_err()
+    );
+    // Isi sekali dari NULL diperbolehkan.
+    conn.execute(
+        "UPDATE permits SET source_vault_file_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+        (T1, S1, P1, VF1),
+    )?;
+    // Mengubah atau mengosongkan lagi ditolak.
+    assert!(
+        conn.execute(
+            "UPDATE permits SET source_vault_file_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+            (T1, S1, P1, VF2),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE permits SET source_vault_file_id = NULL WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+            (T1, S1, P1),
+        )
+        .is_err()
+    );
+
+    // 1 & 2. obligation_cycles: pic_user_id & due_day terkunci setelah pengajuan pertama (termasuk saat kembali Open);
+    // submitted_on_day harus cocok dengan catatan pengajuan putaran berjalan dan terkunci saat Submitted/Verified.
+    conn.execute(
+        "INSERT INTO permit_obligations (tenant_id, site_id, obligation_id, permit_id, clause_ref, title, pic_user_id, mode, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, 'Diktum A', 'Kewajiban', ?5, 'OneTime', ?6, ?7)",
+        (T1, S1, OB1, P1, U_PIC, D1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO obligation_cycles (tenant_id, site_id, cycle_id, obligation_id, pic_user_id, state, due_day, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 'Open', 30, ?6, ?7)",
+        (T1, S1, CY1, OB1, U_PIC, D1, HLC),
+    )?;
+    // Sebelum ada pengajuan, pic & due_day masih boleh diubah.
+    conn.execute(
+        "UPDATE obligation_cycles SET due_day = 31 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        (T1, S1, CY1),
+    )?;
+    conn.execute(
+        "INSERT INTO obligation_cycle_submissions (tenant_id, site_id, submission_id, cycle_id, submission_round, submitted_by_user_id, submitted_on_day, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 's-r1', ?3, 1, ?4, 15, ?5, ?6)",
+        (T1, S1, CY1, U_SUB, D1, HLC),
+    )?;
+    // submitted_on_day berbeda dari catatan pengajuan (14 != 15) ditolak.
+    assert!(
+        conn.execute(
+            "UPDATE obligation_cycles SET state = 'Submitted', submitted_on_day = 14 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+            (T1, S1, CY1),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE obligation_cycles SET state = 'Submitted', submitted_on_day = 15 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        (T1, S1, CY1),
+    )?;
+    // Ubah submitted_on_day saat Submitted ditolak.
+    assert!(
+        conn.execute(
+            "UPDATE obligation_cycles SET submitted_on_day = 16 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+            (T1, S1, CY1),
+        )
+        .is_err()
+    );
+    // Kembalikan ke Open putaran 2: pic_user_id & due_day tetap terkunci!
+    conn.execute(
+        "UPDATE obligation_cycles SET state = 'Open', submitted_on_day = NULL, submission_round = 2 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        (T1, S1, CY1),
+    )?;
+    assert!(
+        conn.execute(
+            "UPDATE obligation_cycles SET pic_user_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+            (T1, S1, CY1, U_VER),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE obligation_cycles SET due_day = 40 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+            (T1, S1, CY1),
+        )
+        .is_err()
+    );
+
+    // 4. controlled_documents: pada InReview -> Approved, title, doc_series, content_hash, vault_file_id, provisional_number terkunci.
+    conn.execute(
+        "INSERT INTO controlled_documents (tenant_id, site_id, document_id, title, doc_series, state, revision_no, content_hash, vault_file_id, provisional_number, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Surat Uji', 'SRT', 'Draft', 1, X'AA11', ?4, 'PROV-01', ?5, ?6)",
+        (T1, S1, DOC1, VF1, D1, HLC),
+    )?;
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'InReview' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, DOC1),
+    )?;
+    for sql in [
+        "UPDATE controlled_documents SET state = 'Approved', title = 'Ubah' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        "UPDATE controlled_documents SET state = 'Approved', doc_series = 'LAIN' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        "UPDATE controlled_documents SET state = 'Approved', content_hash = X'FFFF' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        "UPDATE controlled_documents SET state = 'Approved', vault_file_id = NULL WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        "UPDATE controlled_documents SET state = 'Approved', provisional_number = 'PROV-99' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+    ] {
+        assert!(
+            conn.execute(sql, (T1, S1, DOC1)).is_err(),
+            "gagal menolak: {sql}"
+        );
+    }
+    // Jalur normal InReview -> Approved tanpa ubah isi berhasil.
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'Approved' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, DOC1),
+    )?;
+
+    // 6. document_number_issuances: doc_series wajib sama dengan milik dokumennya (baik Provisional maupun Official).
+    assert!(
+        conn.execute(
+            "INSERT INTO document_number_issuances (tenant_id, site_id, issuance_id, document_id, number_kind, doc_series, year, seq_no, formatted_number, issued_by_authority, issued_at_ms, issued_by_user_id, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, 'i-prov-bad', ?3, 'Provisional', 'SALAH', 2026, 1, 'P-001', 'NonFinal', 1700000000000, ?4, ?5, ?6)",
+            (T1, S1, DOC1, U_PIC, D1, HLC),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT INTO document_number_issuances (tenant_id, site_id, issuance_id, document_id, number_kind, doc_series, year, seq_no, formatted_number, issued_by_authority, issued_at_ms, issued_by_user_id, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, 'i-off-bad', ?3, 'Official', 'SALAH', 2026, 1, '001/SALAH/2026', 'Final', 1700000000000, ?4, ?5, ?6)",
+            (T1, S1, DOC1, U_VER, D1, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "INSERT INTO document_number_issuances (tenant_id, site_id, issuance_id, document_id, number_kind, doc_series, year, seq_no, formatted_number, issued_by_authority, issued_at_ms, issued_by_user_id, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'i-off-ok', ?3, 'Official', 'SRT', 2026, 1, '001/SRT/2026', 'Final', 1700000000000, ?4, ?5, ?6)",
+        (T1, S1, DOC1, U_VER, D1, HLC),
+    )?;
+
+    // 5. permit_applications: hanya bisa Terbit bila issued_permit_id terisi.
+    conn.execute(
+        "INSERT INTO permit_applications (tenant_id, site_id, application_id, kind, title, state, ball_in_court, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'New', 'Urus Izin', 'Draft', 'Internal', ?4, ?5)",
+        (T1, S1, APP1, D1, HLC),
+    )?;
+    conn.execute(
+        "UPDATE permit_applications SET state = 'Berjalan' WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+        (T1, S1, APP1),
+    )?;
+    assert!(
+        conn.execute(
+            "UPDATE permit_applications SET state = 'Terbit' WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+            (T1, S1, APP1),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE permit_applications SET state = 'Terbit', issued_permit_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+        (T1, S1, APP1, P1),
+    )?;
+    Ok(())
+}

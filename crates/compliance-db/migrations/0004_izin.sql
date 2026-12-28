@@ -64,12 +64,15 @@ BEFORE UPDATE ON permits
 WHEN OLD.state != 'Draft'
  AND (
      NEW.permit_number != OLD.permit_number
+     OR NEW.category_code != OLD.category_code
+     OR NEW.title != OLD.title
      OR NEW.valid_from_day != OLD.valid_from_day
      OR NEW.valid_until_day IS NOT OLD.valid_until_day
      OR NEW.replaces_permit_id IS NOT OLD.replaces_permit_id
+     OR (OLD.source_vault_file_id IS NOT NULL AND NEW.source_vault_file_id IS NOT OLD.source_vault_file_id)
  )
 BEGIN
-    SELECT RAISE(ABORT, 'kolom masa berlaku dan nomor izin terkunci setelah keluar dari Draft');
+    SELECT RAISE(ABORT, 'kolom masa berlaku, nomor, judul, kategori, dan sumber izin terkunci setelah keluar dari Draft');
 END;
 
 CREATE TRIGGER trg_permits_no_delete
@@ -232,6 +235,36 @@ BEGIN
             AND s.cycle_id = NEW.cycle_id
             AND s.submission_round = OLD.submission_round
       );
+
+    -- Open -> Submitted: submitted_on_day harus cocok dengan catatan pengajuan putaran berjalan.
+    SELECT RAISE(ABORT, 'submitted_on_day harus cocok dengan catatan pengajuan putaran ini')
+    WHERE OLD.state = 'Open' AND NEW.state = 'Submitted'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM obligation_cycle_submissions s
+          WHERE s.tenant_id = NEW.tenant_id
+            AND s.site_id = NEW.site_id
+            AND s.cycle_id = NEW.cycle_id
+            AND s.submission_round = OLD.submission_round
+            AND s.submitted_on_day = NEW.submitted_on_day
+      );
+
+    -- Setelah ada pengajuan pertama, pic_user_id dan due_day terkunci (termasuk saat kembali ke Open).
+    SELECT RAISE(ABORT, 'pic_user_id dan due_day terkunci setelah ada pengajuan')
+    WHERE (NEW.pic_user_id != OLD.pic_user_id OR NEW.due_day != OLD.due_day)
+      AND EXISTS (
+          SELECT 1
+          FROM obligation_cycle_submissions s
+          WHERE s.tenant_id = OLD.tenant_id
+            AND s.site_id = OLD.site_id
+            AND s.cycle_id = OLD.cycle_id
+      );
+
+    -- Selama Submitted atau Verified, submitted_on_day tidak boleh diubah.
+    SELECT RAISE(ABORT, 'submitted_on_day terkunci selama status Submitted atau Verified')
+    WHERE OLD.state IN ('Submitted', 'Verified')
+      AND NEW.state IN ('Submitted', 'Verified')
+      AND NEW.submitted_on_day IS NOT OLD.submitted_on_day;
 
     -- SoD: verifikator tidak boleh sama dengan PIC atau pengaju mana pun (termasuk putaran lama).
     SELECT RAISE(ABORT, 'verifikator tidak boleh sama dengan pengaju siklus')
