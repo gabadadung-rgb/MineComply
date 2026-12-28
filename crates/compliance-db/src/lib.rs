@@ -16,7 +16,7 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-/// Migrasi skema PR-A (`0001`–`0003`).
+/// Migrasi skema PR-A dan PR-B (`0001`–`0005`).
 ///
 /// Migrasi dianggap dirilis (tidak boleh diubah lagi) sejak *installer*
 /// pertama yang dipakai dengan data asli.
@@ -32,6 +32,14 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: "0003_vault",
         sql: include_str!("../migrations/0003_vault.sql"),
+    },
+    Migration {
+        version: "0004_izin",
+        sql: include_str!("../migrations/0004_izin.sql"),
+    },
+    Migration {
+        version: "0005_dokumen",
+        sql: include_str!("../migrations/0005_dokumen.sql"),
     },
 ];
 
