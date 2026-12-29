@@ -2,7 +2,7 @@
 
 **Smart Permitting, Compliance, Document Control & Spatial Intelligence untuk Operasional Pertambangan**
 
-* **Status:** Blueprint Final v1.2 (*Feature Freeze* — Belum ada kode; lihat `Roadmap.md`)
+* **Status:** Blueprint Final v1.2 (implementasi berjalan: `compliance-domain`, CI Windows, dan skema SQLite v1 `0001`–`0009` selesai; belum ada UI/FFI/SQLCipher — lihat `Roadmap.md`)
 * **Nama Workspace Sementara:** `minecomply`
 * **Arsitektur Inti:** Distributed Offline-First Native Rust Core (SQLite/SQLCipher) + 4-Tier Store-and-Forward Replication + Cell-Based Multi-Tenant Central Hub (PostgreSQL/PostGIS) + Hybrid Post-Quantum Cryptography (FIPS 203/204)
 
