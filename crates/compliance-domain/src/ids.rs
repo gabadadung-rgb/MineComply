@@ -63,4 +63,5 @@ id_type!(
     ObligationId,
     ApplicationId,
     DocumentId,
+    VaultFileId,
 );
