@@ -88,11 +88,39 @@ CREATE TABLE expedited_work_approvals (
     origin_device_id TEXT NOT NULL CHECK (length(trim(origin_device_id)) > 0),
     created_hlc TEXT NOT NULL CHECK (length(trim(created_hlc)) > 0),
     PRIMARY KEY (tenant_id, site_id, expedited_work_id, document_id),
+    UNIQUE (tenant_id, site_id, document_id),
     FOREIGN KEY (tenant_id, site_id, expedited_work_id)
         REFERENCES expedited_works(tenant_id, site_id, expedited_work_id),
     FOREIGN KEY (tenant_id, site_id, document_id)
         REFERENCES controlled_documents(tenant_id, site_id, document_id)
 );
+
+CREATE TRIGGER trg_expedited_work_approvals_check_doc_state
+BEFORE INSERT ON expedited_work_approvals
+WHEN NOT EXISTS (
+    SELECT 1
+    FROM controlled_documents d
+    WHERE d.tenant_id = NEW.tenant_id
+      AND d.site_id = NEW.site_id
+      AND d.document_id = NEW.document_id
+      AND d.state IN ('Draft', 'InReview')
+)
+BEGIN
+    SELECT RAISE(ABORT, 'dokumen hanya boleh ditautkan ke pekerjaan K2A selagi Draft atau InReview');
+END;
+
+CREATE TRIGGER trg_spatial_gate_check_layers_lock_when_used
+BEFORE INSERT ON spatial_gate_check_layers
+WHEN EXISTS (
+    SELECT 1
+    FROM expedited_works w
+    WHERE w.tenant_id = NEW.tenant_id
+      AND w.site_id = NEW.site_id
+      AND w.spatial_gate_check_id = NEW.spatial_gate_check_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'layer pemeriksaan spasial tidak boleh ditambah setelah dipakai pekerjaan K2A');
+END;
 
 CREATE TRIGGER trg_expedited_work_approvals_no_update
 BEFORE UPDATE ON expedited_work_approvals
@@ -220,7 +248,20 @@ BEGIN
       AND NEW.authorization_evidence_vault_file_id IS NOT NULL
       AND OLD.state NOT IN ('Berjalan', 'Dihentikan');
 
-    -- Tanggal pengajuan dan penghentian terkunci setelah diisi dan wajib >= tanggal mulai site.
+    -- Tanggal pengajuan, penghentian, dan formalized_by_authority hanya boleh
+    -- berubah bersamaan dengan perpindahan status yang sesuai, dan terkunci sesudahnya.
+    SELECT RAISE(ABORT, 'submitted_on_day hanya boleh berubah saat Berjalan ke Diajukan')
+    WHERE NEW.submitted_on_day IS NOT OLD.submitted_on_day
+      AND NOT (OLD.state = 'Berjalan' AND NEW.state = 'Diajukan');
+
+    SELECT RAISE(ABORT, 'stopped_on_day hanya boleh berubah saat menuju Dihentikan')
+    WHERE NEW.stopped_on_day IS NOT OLD.stopped_on_day
+      AND NOT (OLD.state != 'Dihentikan' AND NEW.state = 'Dihentikan');
+
+    SELECT RAISE(ABORT, 'formalized_by_authority hanya boleh berubah saat Diajukan ke Diformalkan')
+    WHERE NEW.formalized_by_authority IS NOT OLD.formalized_by_authority
+      AND NOT (OLD.state = 'Diajukan' AND NEW.state = 'Diformalkan');
+
     SELECT RAISE(ABORT, 'submitted_on_day tidak boleh diubah setelah diisi')
     WHERE OLD.submitted_on_day IS NOT NULL
       AND NEW.submitted_on_day IS NOT OLD.submitted_on_day;
@@ -288,6 +329,26 @@ BEGIN
             AND a.site_id = NEW.site_id
             AND a.expedited_work_id = NEW.expedited_work_id
             AND d.state IN ('Approved', 'Dispatched', 'Acknowledged')
+      );
+
+    SELECT RAISE(ABORT, 'requester K2A tidak boleh ikut menyetujui dokumen formalisasinya')
+    WHERE OLD.state = 'Diajukan' AND NEW.state = 'Diformalkan'
+      AND EXISTS (
+          SELECT 1
+          FROM expedited_work_approvals a
+          JOIN approval_requests r
+            ON r.tenant_id = a.tenant_id
+           AND r.site_id = a.site_id
+           AND r.target_document_id = a.document_id
+          JOIN approval_decisions d
+            ON d.tenant_id = r.tenant_id
+           AND d.site_id = r.site_id
+           AND d.approval_request_id = r.approval_request_id
+          WHERE a.tenant_id = NEW.tenant_id
+            AND a.site_id = NEW.site_id
+            AND a.expedited_work_id = NEW.expedited_work_id
+            AND d.decided_by_user_id = OLD.requester_user_id
+            AND d.verdict = 'Approve'
       );
 
     SELECT RAISE(ABORT, 'status Dihentikan wajib memiliki kejadian Stopped')

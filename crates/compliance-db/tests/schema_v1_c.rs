@@ -671,3 +671,331 @@ fn spasial_k2a_kejadian_dokumen_dan_audit_findings() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn penegakan_review_pr8_inreview_urutan_k2a_dan_spasial() -> TestResult {
+    let conn = setup()?;
+    seed_base(&conn)?;
+
+    let u_a3 = "01940000-0000-7000-8000-000000000024";
+    let d_a3 = "01940000-0000-7000-8000-000000000034";
+    let u_a4 = "01940000-0000-7000-8000-000000000025";
+    let d_a4 = "01940000-0000-7000-8000-000000000035";
+    for (u, d, n) in [(u_a3, d_a3, "Approver 3"), (u_a4, d_a4, "Approver 4")] {
+        conn.execute(
+            "INSERT INTO users (tenant_id, user_id, display_name, origin_device_id, hlc_updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            (T1, u, n, D_REQ, HLC),
+        )?;
+        conn.execute(
+            "INSERT INTO device_keys (tenant_id, device_id, user_id, label, signing_algorithm_id, signing_public_key, kem_algorithm_id, kem_public_key, origin_device_id, hlc_updated_at) \
+             VALUES (?1, ?2, ?3, 'Laptop', 'ed25519', X'01', 'x25519', X'02', ?2, ?4)",
+            (T1, d, u, HLC),
+        )?;
+    }
+
+    // 1. controlled_documents di InReview: kunci title/doc_series/vault_file_id/provisional_number;
+    // content_hash boleh berubah dan membuat approval lama otomatis Usang.
+    conn.execute(
+        "INSERT INTO workflow_templates (tenant_id, site_id, template_id, code, name, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'TPL-1', 'Satu Jenjang', ?4, ?5)",
+        (T1, S1, TPL1, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO workflow_template_steps (tenant_id, site_id, template_id, step_order, name, required_permission, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 1, 'Manager', 'approval:sign', ?4, ?5)",
+        (T1, S1, TPL1, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO controlled_documents (tenant_id, site_id, document_id, title, doc_series, state, revision_no, content_hash, vault_file_id, provisional_number, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Dokumen 1', 'SRT', 'Draft', 1, X'AA01', ?4, 'P-01', ?5, ?6)",
+        (T1, S1, DOC1, VF1, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'InReview' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, DOC1),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_requests (tenant_id, site_id, approval_request_id, template_id, target_document_id, requested_by_user_id, revision_no, content_hash, state, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, X'AA01', 'Pending', ?7, ?8)",
+        (T1, S1, AR1, TPL1, DOC1, U_REQ, D_REQ, HLC),
+    )?;
+    for sql in [
+        "UPDATE controlled_documents SET title = 'Ubah' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        "UPDATE controlled_documents SET doc_series = 'LAIN' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        "UPDATE controlled_documents SET vault_file_id = NULL WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        "UPDATE controlled_documents SET provisional_number = 'P-99' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+    ] {
+        assert!(
+            conn.execute(sql, (T1, S1, DOC1)).is_err(),
+            "gagal menolak: {sql}"
+        );
+    }
+    conn.execute(
+        "UPDATE controlled_documents SET content_hash = X'AA02' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, DOC1),
+    )?;
+    let ar1_state: String = conn.query_row(
+        "SELECT state FROM approval_requests WHERE tenant_id = ?1 AND site_id = ?2 AND approval_request_id = ?3",
+        (T1, S1, AR1),
+        |r| r.get(0),
+    )?;
+    assert_eq!(ar1_state, "Usang");
+
+    // 2. Approved ditolak bila ada Reject untuk revisi & hash itu, walau approval_request sudah Disetujui.
+    conn.execute(
+        "INSERT INTO approval_requests (tenant_id, site_id, approval_request_id, template_id, target_document_id, requested_by_user_id, revision_no, content_hash, state, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, X'AA02', 'Pending', ?7, ?8)",
+        (T1, S1, AR2, TPL1, DOC1, U_REQ, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'd-ok', ?3, ?4, 1, ?5, ?6, 'Final', 'Approve', 1, X'AA02', 'ed25519', X'11', 1700000000000, ?6, ?7)",
+        (T1, S1, AR2, TPL1, U_A1, D_A1, HLC),
+    )?;
+    conn.execute(
+        "UPDATE approval_requests SET state = 'Disetujui' WHERE tenant_id = ?1 AND site_id = ?2 AND approval_request_id = ?3",
+        (T1, S1, AR2),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'd-late-reject', ?3, ?4, 1, ?5, ?6, 'Final', 'Reject', 1, X'AA02', 'ed25519', X'22', 1700000000001, ?6, ?7)",
+        (T1, S1, AR2, TPL1, U_A2, D_A2, HLC),
+    )?;
+    assert!(
+        conn.execute(
+            "UPDATE controlled_documents SET state = 'Approved' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+            (T1, S1, DOC1),
+        )
+        .is_err()
+    );
+
+    // 3. Urutan jenjang: seq(1) -> par(2), par(3) -> seq(4).
+    let tpl_mix = "01940000-0000-7000-8000-000000000202";
+    let ar_mix = "01940000-0000-7000-8000-000000000213";
+    conn.execute(
+        "INSERT INTO workflow_templates (tenant_id, site_id, template_id, code, name, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'TPL-MIX', 'Campuran', ?4, ?5)",
+        (T1, S1, tpl_mix, D_REQ, HLC),
+    )?;
+    for (order, par) in [(1, 0), (2, 1), (3, 1), (4, 0)] {
+        conn.execute(
+            "INSERT INTO workflow_template_steps (tenant_id, site_id, template_id, step_order, name, required_permission, is_parallel, origin_device_id, hlc_updated_at) \
+             VALUES (?1, ?2, ?3, ?4, 'Jenjang', 'approval:sign', ?5, ?6, ?7)",
+            (T1, S1, tpl_mix, order, par, D_REQ, HLC),
+        )?;
+    }
+    conn.execute(
+        "INSERT INTO controlled_documents (tenant_id, site_id, document_id, title, doc_series, state, revision_no, content_hash, vault_file_id, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Dokumen 2', 'SRT', 'Draft', 1, X'BB01', ?4, ?5, ?6)",
+        (T1, S1, DOC2, VF2, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'InReview' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, DOC2),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_requests (tenant_id, site_id, approval_request_id, template_id, target_document_id, requested_by_user_id, revision_no, content_hash, state, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, X'BB01', 'Pending', ?7, ?8)",
+        (T1, S1, ar_mix, tpl_mix, DOC2, U_REQ, D_REQ, HLC),
+    )?;
+    // Paralel step 2 ditolak sebelum sequential step 1 selesai.
+    assert!(
+        conn.execute(
+            "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, 'm-2-early', ?3, ?4, 2, ?5, ?6, 'Final', 'Approve', 1, X'BB01', 'ed25519', X'01', 1700000000000, ?6, ?7)",
+            (T1, S1, ar_mix, tpl_mix, U_A2, D_A2, HLC),
+        )
+        .is_err()
+    );
+    // Step 1 selesai -> step 3 (paralel) boleh lebih dulu dari step 2 (paralel).
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'm-1', ?3, ?4, 1, ?5, ?6, 'Final', 'Approve', 1, X'BB01', 'ed25519', X'01', 1700000000000, ?6, ?7)",
+        (T1, S1, ar_mix, tpl_mix, U_A1, D_A1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'm-3', ?3, ?4, 3, ?5, ?6, 'Final', 'Approve', 1, X'BB01', 'ed25519', X'03', 1700000000001, ?6, ?7)",
+        (T1, S1, ar_mix, tpl_mix, u_a3, d_a3, HLC),
+    )?;
+    // Sequential step 4 ditolak karena step 2 belum Approve Final.
+    assert!(
+        conn.execute(
+            "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, 'm-4-early', ?3, ?4, 4, ?5, ?6, 'Final', 'Approve', 1, X'BB01', 'ed25519', X'04', 1700000000002, ?6, ?7)",
+            (T1, S1, ar_mix, tpl_mix, u_a4, d_a4, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'm-2', ?3, ?4, 2, ?5, ?6, 'Final', 'Approve', 1, X'BB01', 'ed25519', X'02', 1700000000003, ?6, ?7)",
+        (T1, S1, ar_mix, tpl_mix, U_A2, D_A2, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'm-4', ?3, ?4, 4, ?5, ?6, 'Final', 'Approve', 1, X'BB01', 'ed25519', X'04', 1700000000004, ?6, ?7)",
+        (T1, S1, ar_mix, tpl_mix, u_a4, d_a4, HLC),
+    )?;
+    conn.execute(
+        "UPDATE approval_requests SET state = 'Disetujui' WHERE tenant_id = ?1 AND site_id = ?2 AND approval_request_id = ?3",
+        (T1, S1, ar_mix),
+    )?;
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'Approved' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, DOC2),
+    )?;
+
+    // 6. plan_layer_id wajib RencanaBukaan; layer pemeriksaan terkunci setelah dipakai K2A.
+    let t_start = 10 * DAY_MS;
+    conn.execute(
+        "INSERT INTO spatial_layers (tenant_id, site_id, layer_id, layer_kind, name, source_datum, geom_wkb, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Wiup', 'WIUP', 'SRGI2013', X'01', ?4, ?5)",
+        (T1, S1, L_WIUP, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO spatial_layers (tenant_id, site_id, layer_id, layer_kind, name, source_datum, geom_wkb, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'RencanaBukaan', 'Rencana', 'SRGI2013', X'02', ?4, ?5)",
+        (T1, S1, L_PLAN, D_REQ, HLC),
+    )?;
+    assert!(
+        conn.execute(
+            "INSERT INTO spatial_gate_checks (tenant_id, site_id, spatial_gate_check_id, plan_layer_id, checked_by_user_id, checked_at_ms, evidence_vault_file_id, result, method, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, 'sg-bad-kind', ?3, ?4, ?5, ?6, 'Terpenuhi', 'ManualSurveyor', ?7, ?8)",
+            (T1, S1, L_WIUP, U_A1, t_start, VF1, D_A1, HLC),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "INSERT INTO spatial_gate_checks (tenant_id, site_id, spatial_gate_check_id, plan_layer_id, checked_by_user_id, checked_at_ms, evidence_vault_file_id, result, method, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'Terpenuhi', 'ManualSurveyor', ?8, ?9)",
+        (T1, S1, SG1, L_PLAN, U_A1, t_start - 100, VF1, D_A1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO expedited_permit_checks (tenant_id, site_id, permit_check_id, checked_by_user_id, checked_at_ms, evidence_vault_file_id, result, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'Terpenuhi', ?7, ?8)",
+        (T1, S1, PC1, U_A1, t_start - 100, VF1, D_A1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO expedited_permit_checks (tenant_id, site_id, permit_check_id, checked_by_user_id, checked_at_ms, evidence_vault_file_id, result, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'Terpenuhi', ?7, ?8)",
+        (T1, S1, PC2, U_A1, t_start - 100, VF2, D_A1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO expedited_works (tenant_id, site_id, expedited_work_id, state, requester_user_id, reason, authorized_by_user_id, authorization_form, authorization_evidence_vault_file_id, area, actual_start_at_ms, recorded_at_ms, timezone, deadline_days, permit_check_id, disturbs_land, spatial_gate_check_id, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Berjalan', ?4, 'Darurat', ?5, 'Tertulis', ?6, 'Pit A', ?7, ?7, 'Wib', 7, ?8, 1, ?9, ?10, ?11)",
+        (T1, S1, KW1, U_REQ, U_A1, VF1, t_start, PC1, SG1, D_REQ, HLC),
+    )?;
+    assert!(
+        conn.execute(
+            "INSERT INTO spatial_gate_check_layers (tenant_id, site_id, spatial_gate_check_id, layer_id, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (T1, S1, SG1, L_WIUP, D_A1, HLC),
+        )
+        .is_err()
+    );
+
+    // 7. submitted_on_day, stopped_on_day, formalized_by_authority hanya boleh berubah saat transisi status terkait.
+    assert!(
+        conn.execute(
+            "UPDATE expedited_works SET submitted_on_day = 10 WHERE tenant_id = ?1 AND site_id = ?2 AND expedited_work_id = ?3",
+            (T1, S1, KW1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE expedited_works SET stopped_on_day = 10 WHERE tenant_id = ?1 AND site_id = ?2 AND expedited_work_id = ?3",
+            (T1, S1, KW1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE expedited_works SET formalized_by_authority = 'Final' WHERE tenant_id = ?1 AND site_id = ?2 AND expedited_work_id = ?3",
+            (T1, S1, KW1),
+        )
+        .is_err()
+    );
+
+    // 4. expedited_work_approvals: dokumen sudah Approved tidak boleh ditautkan; satu dokumen hanya untuk satu pekerjaan.
+    assert!(
+        conn.execute(
+            "INSERT INTO expedited_work_approvals (tenant_id, site_id, expedited_work_id, document_id, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (T1, S1, KW1, DOC2, D_REQ, HLC),
+        )
+        .is_err()
+    );
+    let doc3 = "01940000-0000-7000-8000-000000000153";
+    let ar3 = "01940000-0000-7000-8000-000000000214";
+    conn.execute(
+        "INSERT INTO controlled_documents (tenant_id, site_id, document_id, title, doc_series, state, revision_no, content_hash, vault_file_id, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Dokumen K2A', 'K2A', 'Draft', 1, X'CC02', ?4, ?5, ?6)",
+        (T1, S1, doc3, VF1, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO expedited_work_approvals (tenant_id, site_id, expedited_work_id, document_id, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        (T1, S1, KW1, doc3, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO expedited_works (tenant_id, site_id, expedited_work_id, state, requester_user_id, reason, authorized_by_user_id, authorization_form, authorization_evidence_vault_file_id, area, actual_start_at_ms, recorded_at_ms, timezone, deadline_days, permit_check_id, disturbs_land, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Berjalan', ?4, 'Darurat 2', ?5, 'Tertulis', ?6, 'Pit B', ?7, ?7, 'Wib', 7, ?8, 0, ?9, ?10)",
+        (T1, S1, KW2, U_REQ, U_A1, VF2, t_start, PC2, D_REQ, HLC),
+    )?;
+    assert!(
+        conn.execute(
+            "INSERT INTO expedited_work_approvals (tenant_id, site_id, expedited_work_id, document_id, origin_device_id, created_hlc) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (T1, S1, KW2, doc3, D_REQ, HLC),
+        )
+        .is_err()
+    );
+
+    // 5. Diformalkan ditolak bila requester pekerjaan K2A ikut Approve dokumennya (meski request diajukan U_A2).
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'InReview' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, doc3),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_requests (tenant_id, site_id, approval_request_id, template_id, target_document_id, requested_by_user_id, revision_no, content_hash, state, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, X'CC02', 'Pending', ?7, ?8)",
+        (T1, S1, ar3, TPL1, doc3, U_A2, D_A2, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'd-req-approve', ?3, ?4, 1, ?5, ?6, 'Final', 'Approve', 1, X'CC02', 'ed25519', X'11', 1700000000000, ?6, ?7)",
+        (T1, S1, ar3, TPL1, U_REQ, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "UPDATE approval_requests SET state = 'Disetujui' WHERE tenant_id = ?1 AND site_id = ?2 AND approval_request_id = ?3",
+        (T1, S1, ar3),
+    )?;
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'Approved' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, doc3),
+    )?;
+    conn.execute(
+        "INSERT INTO expedited_work_events (tenant_id, site_id, event_id, expedited_work_id, event_kind, actor_user_id, event_day, occurred_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'ev-s1', ?3, 'Submitted', ?4, 10, ?5, ?6, ?7)",
+        (T1, S1, KW1, U_REQ, t_start + 1000, D_REQ, HLC),
+    )?;
+    conn.execute(
+        "UPDATE expedited_works SET state = 'Diajukan', submitted_on_day = 10 WHERE tenant_id = ?1 AND site_id = ?2 AND expedited_work_id = ?3",
+        (T1, S1, KW1),
+    )?;
+    conn.execute(
+        "INSERT INTO expedited_work_events (tenant_id, site_id, event_id, expedited_work_id, event_kind, actor_user_id, event_day, occurred_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 'ev-f1', ?3, 'Formalized', ?4, 11, ?5, ?6, ?7)",
+        (T1, S1, KW1, U_A1, t_start + DAY_MS, D_A1, HLC),
+    )?;
+    assert!(
+        conn.execute(
+            "UPDATE expedited_works SET state = 'Diformalkan', formalized_by_authority = 'Final' WHERE tenant_id = ?1 AND site_id = ?2 AND expedited_work_id = ?3",
+            (T1, S1, KW1),
+        )
+        .is_err()
+    );
+    Ok(())
+}

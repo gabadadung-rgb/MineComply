@@ -319,6 +319,37 @@ BEGIN
             AND d.verdict = 'Approve'
             AND d.step_order != NEW.step_order
       );
+
+    -- Jenjang berurutan (is_parallel=0) menunggu semua step_order lebih kecil;
+    -- jenjang paralel (is_parallel=1) menunggu semua jenjang berurutan sebelumnya.
+    SELECT RAISE(ABORT, 'jenjang sebelumnya belum memiliki keputusan Approve Final')
+    WHERE NEW.verdict = 'Approve'
+      AND EXISTS (
+          SELECT 1
+          FROM workflow_template_steps cur
+          JOIN workflow_template_steps prev
+            ON prev.tenant_id = cur.tenant_id
+           AND prev.site_id = cur.site_id
+           AND prev.template_id = cur.template_id
+           AND prev.step_order < cur.step_order
+          WHERE cur.tenant_id = NEW.tenant_id
+            AND cur.site_id = NEW.site_id
+            AND cur.template_id = NEW.template_id
+            AND cur.step_order = NEW.step_order
+            AND (cur.is_parallel = 0 OR prev.is_parallel = 0)
+            AND NOT EXISTS (
+                SELECT 1
+                FROM approval_decisions d
+                WHERE d.tenant_id = NEW.tenant_id
+                  AND d.site_id = NEW.site_id
+                  AND d.approval_request_id = NEW.approval_request_id
+                  AND d.step_order = prev.step_order
+                  AND d.revision_no = NEW.revision_no
+                  AND d.content_hash = NEW.content_hash
+                  AND d.authority = 'Final'
+                  AND d.verdict = 'Approve'
+            )
+      );
 END;
 
 CREATE TRIGGER trg_approval_decisions_no_update
@@ -345,8 +376,59 @@ BEGIN
     SELECT RAISE(ABORT, 'approval_verifications bersifat append-only');
 END;
 
--- Q3: gerbang K3 pada controlled_documents ditambahkan di 0006_approval.sql
+-- Q3: aturan tambahan pada controlled_documents ditambahkan di 0006_approval.sql
 -- tanpa mengubah file 0005_dokumen.sql yang sudah berada di main.
+CREATE TRIGGER trg_controlled_documents_lock_inreview
+BEFORE UPDATE ON controlled_documents
+WHEN OLD.state = 'InReview'
+ AND NEW.state = 'InReview'
+ AND (
+     NEW.title != OLD.title
+     OR NEW.doc_series != OLD.doc_series
+     OR NEW.vault_file_id IS NOT OLD.vault_file_id
+     OR NEW.provisional_number IS NOT OLD.provisional_number
+ )
+BEGIN
+    SELECT RAISE(ABORT, 'title, doc_series, vault_file_id, dan provisional_number terkunci sejak InReview');
+END;
+
+CREATE TRIGGER trg_controlled_documents_stale_approval_on_hash_change
+AFTER UPDATE OF content_hash ON controlled_documents
+WHEN OLD.state = 'InReview'
+ AND NEW.state = 'InReview'
+ AND NEW.content_hash IS NOT OLD.content_hash
+BEGIN
+    UPDATE approval_requests
+    SET state = 'Usang'
+    WHERE tenant_id = NEW.tenant_id
+      AND site_id = NEW.site_id
+      AND target_document_id = NEW.document_id
+      AND state != 'Usang';
+END;
+
+CREATE TRIGGER trg_controlled_documents_reject_blocks_approved
+BEFORE UPDATE OF state ON controlled_documents
+WHEN OLD.state = 'InReview' AND NEW.state = 'Approved'
+ AND EXISTS (
+     SELECT 1
+     FROM approval_requests r
+     JOIN approval_decisions d
+       ON d.tenant_id = r.tenant_id
+      AND d.site_id = r.site_id
+      AND d.approval_request_id = r.approval_request_id
+     WHERE r.tenant_id = NEW.tenant_id
+       AND r.site_id = NEW.site_id
+       AND r.target_document_id = NEW.document_id
+       AND r.revision_no = NEW.revision_no
+       AND r.content_hash = NEW.content_hash
+       AND d.revision_no = NEW.revision_no
+       AND d.content_hash = NEW.content_hash
+       AND d.verdict = 'Reject'
+ )
+BEGIN
+    SELECT RAISE(ABORT, 'dokumen tidak boleh Approved bila ada keputusan Reject untuk revisi dan hash ini');
+END;
+
 CREATE TRIGGER trg_controlled_documents_require_approval
 BEFORE UPDATE OF state ON controlled_documents
 WHEN OLD.state = 'InReview' AND NEW.state = 'Approved'

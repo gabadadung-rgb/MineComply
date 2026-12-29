@@ -64,6 +64,20 @@ CREATE TABLE spatial_gate_checks (
         REFERENCES document_vault(tenant_id, site_id, vault_file_id)
 );
 
+CREATE TRIGGER trg_spatial_gate_checks_plan_layer_kind
+BEFORE INSERT ON spatial_gate_checks
+WHEN NOT EXISTS (
+    SELECT 1
+    FROM spatial_layers l
+    WHERE l.tenant_id = NEW.tenant_id
+      AND l.site_id = NEW.site_id
+      AND l.layer_id = NEW.plan_layer_id
+      AND l.layer_kind = 'RencanaBukaan'
+)
+BEGIN
+    SELECT RAISE(ABORT, 'plan_layer_id wajib berjenis RencanaBukaan');
+END;
+
 CREATE TRIGGER trg_spatial_gate_checks_no_update
 BEFORE UPDATE ON spatial_gate_checks
 BEGIN
