@@ -61,15 +61,31 @@ END;
 
 CREATE TRIGGER trg_permits_lock_after_draft
 BEFORE UPDATE ON permits
-WHEN OLD.state != 'Draft'
- AND (
-     NEW.permit_number != OLD.permit_number
-     OR NEW.valid_from_day != OLD.valid_from_day
-     OR NEW.valid_until_day IS NOT OLD.valid_until_day
-     OR NEW.replaces_permit_id IS NOT OLD.replaces_permit_id
- )
+WHEN (
+    OLD.state != 'Draft'
+    AND (
+        NEW.permit_number != OLD.permit_number
+        OR NEW.category_code != OLD.category_code
+        OR NEW.title != OLD.title
+        OR NEW.valid_from_day != OLD.valid_from_day
+        OR NEW.valid_until_day IS NOT OLD.valid_until_day
+        OR NEW.replaces_permit_id IS NOT OLD.replaces_permit_id
+        OR (OLD.source_vault_file_id IS NOT NULL AND NEW.source_vault_file_id IS NOT OLD.source_vault_file_id)
+    )
+) OR (
+    OLD.state = 'Draft' AND NEW.state = 'Active'
+    AND (
+        NEW.permit_number != OLD.permit_number
+        OR NEW.category_code != OLD.category_code
+        OR NEW.title != OLD.title
+        OR NEW.valid_from_day != OLD.valid_from_day
+        OR NEW.valid_until_day IS NOT OLD.valid_until_day
+        OR NEW.replaces_permit_id IS NOT OLD.replaces_permit_id
+        OR NEW.source_vault_file_id IS NOT OLD.source_vault_file_id
+    )
+)
 BEGIN
-    SELECT RAISE(ABORT, 'kolom masa berlaku dan nomor izin terkunci setelah keluar dari Draft');
+    SELECT RAISE(ABORT, 'kolom masa berlaku, nomor, judul, kategori, dan sumber izin terkunci saat aktivasi atau setelah keluar dari Draft');
 END;
 
 CREATE TRIGGER trg_permits_no_delete
@@ -233,6 +249,36 @@ BEGIN
             AND s.submission_round = OLD.submission_round
       );
 
+    -- Open -> Submitted: submitted_on_day harus cocok dengan catatan pengajuan putaran berjalan.
+    SELECT RAISE(ABORT, 'submitted_on_day harus cocok dengan catatan pengajuan putaran ini')
+    WHERE OLD.state = 'Open' AND NEW.state = 'Submitted'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM obligation_cycle_submissions s
+          WHERE s.tenant_id = NEW.tenant_id
+            AND s.site_id = NEW.site_id
+            AND s.cycle_id = NEW.cycle_id
+            AND s.submission_round = OLD.submission_round
+            AND s.submitted_on_day = NEW.submitted_on_day
+      );
+
+    -- Setelah ada pengajuan pertama, pic_user_id dan due_day terkunci (termasuk saat kembali ke Open).
+    SELECT RAISE(ABORT, 'pic_user_id dan due_day terkunci setelah ada pengajuan')
+    WHERE (NEW.pic_user_id != OLD.pic_user_id OR NEW.due_day != OLD.due_day)
+      AND EXISTS (
+          SELECT 1
+          FROM obligation_cycle_submissions s
+          WHERE s.tenant_id = OLD.tenant_id
+            AND s.site_id = OLD.site_id
+            AND s.cycle_id = OLD.cycle_id
+      );
+
+    -- Selama Submitted atau Verified, submitted_on_day tidak boleh diubah.
+    SELECT RAISE(ABORT, 'submitted_on_day terkunci selama status Submitted atau Verified')
+    WHERE OLD.state IN ('Submitted', 'Verified')
+      AND NEW.state IN ('Submitted', 'Verified')
+      AND NEW.submitted_on_day IS NOT OLD.submitted_on_day;
+
     -- SoD: verifikator tidak boleh sama dengan PIC atau pengaju mana pun (termasuk putaran lama).
     SELECT RAISE(ABORT, 'verifikator tidak boleh sama dengan pengaju siklus')
     WHERE NEW.verifier_user_id IS NOT NULL
@@ -245,7 +291,18 @@ BEGIN
             AND s.submitted_by_user_id = NEW.verifier_user_id
       );
 
-    -- Saat sudah Verified, semua data inti dan finansial/jaminan terkunci (Q2).
+    -- Saat menuju atau sudah Verified, kolom finansial/jaminan terkunci (Q2).
+    SELECT RAISE(ABORT, 'kolom finansial terkunci saat menuju atau sudah Verified')
+    WHERE (OLD.state = 'Verified' OR NEW.state = 'Verified')
+      AND (
+          NEW.estimated_amount IS NOT OLD.estimated_amount
+          OR NEW.paid_amount IS NOT OLD.paid_amount
+          OR NEW.currency IS NOT OLD.currency
+          OR NEW.billing_code_ntpn IS NOT OLD.billing_code_ntpn
+          OR NEW.instrument_expiry_day IS NOT OLD.instrument_expiry_day
+      );
+
+    -- Saat sudah Verified, semua data inti juga terkunci.
     SELECT RAISE(ABORT, 'siklus yang sudah Verified terkunci')
     WHERE OLD.state = 'Verified'
       AND (
@@ -253,11 +310,6 @@ BEGIN
           OR NEW.verifier_user_id IS NOT OLD.verifier_user_id
           OR NEW.due_day != OLD.due_day
           OR NEW.submitted_on_day IS NOT OLD.submitted_on_day
-          OR NEW.estimated_amount IS NOT OLD.estimated_amount
-          OR NEW.paid_amount IS NOT OLD.paid_amount
-          OR NEW.currency IS NOT OLD.currency
-          OR NEW.billing_code_ntpn IS NOT OLD.billing_code_ntpn
-          OR NEW.instrument_expiry_day IS NOT OLD.instrument_expiry_day
       );
 END;
 

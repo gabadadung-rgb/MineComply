@@ -52,6 +52,8 @@ CREATE TABLE permit_applications (
     origin_device_id TEXT NOT NULL CHECK (length(trim(origin_device_id)) > 0),
     hlc_updated_at TEXT NOT NULL CHECK (length(trim(hlc_updated_at)) > 0),
     version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+    CHECK (state != 'Terbit' OR issued_permit_id IS NOT NULL),
+    CHECK (state NOT IN ('Ditolak', 'Dibatalkan') OR issued_permit_id IS NULL),
     PRIMARY KEY (tenant_id, site_id, application_id),
     FOREIGN KEY (tenant_id, site_id) REFERENCES sites(tenant_id, site_id),
     FOREIGN KEY (tenant_id, site_id, current_stage_id)
@@ -100,8 +102,21 @@ BEGIN
           OR NEW.metadata_json != OLD.metadata_json
       );
 
-    SELECT RAISE(ABORT, 'replaces_permit_id terkunci setelah keluar dari Draft')
-    WHERE OLD.state != 'Draft'
+    -- Saat berpindah menuju status akhir, hanya state, issued_permit_id (khusus Terbit),
+    -- dan metadata sinkronisasi yang boleh berubah.
+    SELECT RAISE(ABORT, 'kolom data tidak boleh diubah saat menuju status akhir')
+    WHERE OLD.state != NEW.state
+      AND NEW.state IN ('Terbit', 'Ditolak', 'Dibatalkan')
+      AND (
+          NEW.title != OLD.title
+          OR NEW.ball_in_court != OLD.ball_in_court
+          OR NEW.current_stage_id IS NOT OLD.current_stage_id
+          OR NEW.replaces_permit_id IS NOT OLD.replaces_permit_id
+          OR NEW.metadata_json != OLD.metadata_json
+      );
+
+    SELECT RAISE(ABORT, 'replaces_permit_id terkunci saat berpindah dari atau di luar Draft')
+    WHERE (OLD.state != 'Draft' OR NEW.state != 'Draft')
       AND NEW.replaces_permit_id IS NOT OLD.replaces_permit_id;
 END;
 
@@ -292,6 +307,20 @@ CREATE UNIQUE INDEX idx_doc_num_issuances_single_official
 ON document_number_issuances (tenant_id, site_id, document_id)
 WHERE number_kind = 'Official';
 
+CREATE TRIGGER trg_document_number_issuances_check_doc_series
+BEFORE INSERT ON document_number_issuances
+WHEN NOT EXISTS (
+    SELECT 1
+    FROM controlled_documents d
+    WHERE d.tenant_id = NEW.tenant_id
+      AND d.site_id = NEW.site_id
+      AND d.document_id = NEW.document_id
+      AND d.doc_series = NEW.doc_series
+)
+BEGIN
+    SELECT RAISE(ABORT, 'doc_series penerbitan nomor harus sama dengan doc_series dokumen');
+END;
+
 CREATE TRIGGER trg_document_number_issuances_check_insert
 BEFORE INSERT ON document_number_issuances
 WHEN NEW.number_kind = 'Official'
@@ -446,6 +475,17 @@ BEGIN
     SELECT RAISE(ABORT, 'revision_no hanya boleh naik saat dokumen ditolak')
     WHERE NOT (OLD.state = 'InReview' AND NEW.state = 'Draft')
       AND NEW.revision_no != OLD.revision_no;
+
+    -- Pada perpindahan InReview -> Approved, isi dan identitas dokumen tidak boleh berubah.
+    SELECT RAISE(ABORT, 'isi dan identitas dokumen tidak boleh diubah saat perpindahan InReview ke Approved')
+    WHERE OLD.state = 'InReview' AND NEW.state = 'Approved'
+      AND (
+          NEW.title != OLD.title
+          OR NEW.doc_series != OLD.doc_series
+          OR NEW.content_hash IS NOT OLD.content_hash
+          OR NEW.vault_file_id IS NOT OLD.vault_file_id
+          OR NEW.provisional_number IS NOT OLD.provisional_number
+      );
 
     -- Setelah Approved, isi, revisi, dan nomor terkunci; official_number boleh diisi
     -- satu kali dari NULL saat masih Approved bila cocok dengan document_number_issuances.

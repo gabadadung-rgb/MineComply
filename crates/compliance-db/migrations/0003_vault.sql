@@ -215,8 +215,9 @@ WHEN NEW.tenant_id != OLD.tenant_id
   OR NEW.compartment_id != OLD.compartment_id
   OR NEW.key_version != OLD.key_version
   OR NEW.cipher_algorithm_id != OLD.cipher_algorithm_id
+  OR (OLD.activated_at_ms IS NOT NULL AND NEW.activated_at_ms IS NOT OLD.activated_at_ms)
 BEGIN
-    SELECT RAISE(ABORT, 'identitas atau cipher_algorithm_id vault_key_versions tidak boleh diubah');
+    SELECT RAISE(ABORT, 'identitas, cipher_algorithm_id, atau activated_at_ms vault_key_versions tidak boleh diubah');
 END;
 
 CREATE TRIGGER trg_vault_key_versions_no_delete

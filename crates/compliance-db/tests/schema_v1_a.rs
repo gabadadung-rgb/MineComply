@@ -690,6 +690,20 @@ fn penegakan_review_pr4_immutability_pemegang_recovery_dan_kepemilikan() -> Test
     );
     assert!(
         conn.execute(
+            "UPDATE vault_key_versions SET activated_at_ms = 1700000099999 WHERE tenant_id = ?1 AND site_id = ?2 AND compartment_id = ?3 AND key_version = 1",
+            (T1, S1, C1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE vault_key_versions SET activated_at_ms = NULL WHERE tenant_id = ?1 AND site_id = ?2 AND compartment_id = ?3 AND key_version = 1",
+            (T1, S1, C1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
             "DELETE FROM vault_key_versions WHERE tenant_id = ?1 AND site_id = ?2 AND compartment_id = ?3 AND key_version = 1",
             (T1, S1, C1),
         )
