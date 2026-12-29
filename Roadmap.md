@@ -17,6 +17,7 @@ Dokumen ini satu-satunya sumber untuk urutan dan status pekerjaan.
 - [ ] M1.3 Kewajiban
 - [ ] M1.4 Impor Excel dengan dry-run
 - [ ] M1.5 Backup/restore lokal dan installer
+- [ ] M1.6 Bantuan AI lokal untuk input
 - [ ] M2 Alur kerja kantor
 - [ ] M3 Multi-user dan sinkronisasi
 - [ ] M4 Nilai tambah
@@ -41,11 +42,13 @@ Aturan: centang diberikan hanya setelah PR di-merge dan CI di `main` hijau. Item
 * **Selesai bila:** keputusan tertulis dan skema database v1 sudah mencerminkannya.
 
 ## M1 — Aplikasi Offline yang Terpakai
+Acuan keputusan M1: `Keputusan-M1.md`.
 1. **Fondasi:** SQLCipher, migrasi aman, `algorithm_id`, FFI, kerangka Avalonia.
 2. **Registri SK:** tambah, cari, lampirkan PDF ke vault.
 3. **Kewajiban:** diktum, siklus, progres, pengingat jatuh tempo.
 4. **Impor Excel** dengan *dry-run*.
 5. **Backup/restore lokal** dan *installer* bertanda tangan.
+6. **Bantuan AI lokal untuk input** (dikerjakan sesudah input manual dan Excel jalan).
 * **Selesai bila:** tim kantor memakai data SK asli setiap hari dan *restore* sudah diuji.
 
 ## M2 — Alur Kerja Kantor (satu perangkat)

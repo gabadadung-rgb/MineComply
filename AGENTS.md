@@ -37,6 +37,7 @@ Berlaku untuk setiap penulisan atau perubahan kode, sekecil apa pun.
 - Tidak ada logika khusus satu perusahaan di kode.
 - DILARANG membuat kriptografi sendiri.
 - DILARANG menaruh kunci, token, atau data asli perusahaan di kode, log, uji, atau commit.
+- DILARANG mengirim isi dokumen atau data izin asli perusahaan ke layanan AI atau OCR di luar kantor, baik oleh aplikasi maupun oleh agent saat pengembangan. Uji hanya memakai data karangan.
 - Migrasi yang sudah dirilis tidak boleh diubah; buat migrasi baru.
 
 ## 5. Bug dan temuan
