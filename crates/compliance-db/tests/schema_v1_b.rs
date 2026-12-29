@@ -971,3 +971,129 @@ fn penegakan_review_pr5_kunci_transisi_dan_konsistensi() -> TestResult {
     )?;
     Ok(())
 }
+
+#[test]
+fn penegakan_ubah_nilai_saat_transisi_status() -> TestResult {
+    let conn = setup()?;
+    seed_base(&conn)?;
+
+    // 1. permits Draft -> Active tidak boleh sekaligus mengubah kolom yang akan terkunci.
+    conn.execute(
+        "INSERT INTO permits (tenant_id, site_id, permit_id, permit_number, category_code, title, state, valid_from_day, valid_until_day, source_vault_file_id, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'SK-100', 'IUP', 'Izin Awal', 'Draft', 1, 100, NULL, ?4, ?5)",
+        (T1, S1, P1, D1, HLC),
+    )?;
+    for sql in [
+        "UPDATE permits SET state = 'Active', permit_number = 'SK-999' WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+        "UPDATE permits SET state = 'Active', category_code = 'PPKH' WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+        "UPDATE permits SET state = 'Active', title = 'Ubah' WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+        "UPDATE permits SET state = 'Active', valid_from_day = 2 WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+        "UPDATE permits SET state = 'Active', valid_until_day = 200 WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+    ] {
+        assert!(
+            conn.execute(sql, (T1, S1, P1)).is_err(),
+            "gagal menolak: {sql}"
+        );
+    }
+    assert!(
+        conn.execute(
+            "UPDATE permits SET state = 'Active', source_vault_file_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+            (T1, S1, P1, VF1),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE permits SET state = 'Active' WHERE tenant_id = ?1 AND site_id = ?2 AND permit_id = ?3",
+        (T1, S1, P1),
+    )?;
+
+    // 2. obligation_cycles Submitted -> Verified tidak boleh sekaligus mengubah kolom finansial.
+    conn.execute(
+        "INSERT INTO permit_obligations (tenant_id, site_id, obligation_id, permit_id, clause_ref, title, pic_user_id, mode, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, 'Diktum F', 'PNBP', ?5, 'OneTime', ?6, ?7)",
+        (T1, S1, OB1, P1, U_PIC, D1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO obligation_cycles (tenant_id, site_id, cycle_id, obligation_id, pic_user_id, state, due_day, estimated_amount, paid_amount, currency, billing_code_ntpn, instrument_expiry_day, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 'Open', 30, 1000, 1000, 'IDR', 'NTPN-1', 60, ?6, ?7)",
+        (T1, S1, CY1, OB1, U_PIC, D1, HLC),
+    )?;
+    conn.execute(
+        "INSERT INTO obligation_cycle_submissions (tenant_id, site_id, submission_id, cycle_id, submission_round, submitted_by_user_id, submitted_on_day, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, 's-fin', ?3, 1, ?4, 15, ?5, ?6)",
+        (T1, S1, CY1, U_SUB, D1, HLC),
+    )?;
+    conn.execute(
+        "UPDATE obligation_cycles SET state = 'Submitted', submitted_on_day = 15 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        (T1, S1, CY1),
+    )?;
+    for sql in [
+        "UPDATE obligation_cycles SET state = 'Verified', verifier_user_id = ?4, estimated_amount = 999 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        "UPDATE obligation_cycles SET state = 'Verified', verifier_user_id = ?4, paid_amount = 999 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        "UPDATE obligation_cycles SET state = 'Verified', verifier_user_id = ?4, currency = 'USD' WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        "UPDATE obligation_cycles SET state = 'Verified', verifier_user_id = ?4, billing_code_ntpn = 'NTPN-X' WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        "UPDATE obligation_cycles SET state = 'Verified', verifier_user_id = ?4, instrument_expiry_day = 90 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+    ] {
+        assert!(
+            conn.execute(sql, (T1, S1, CY1, U_VER)).is_err(),
+            "gagal menolak: {sql}"
+        );
+    }
+    conn.execute(
+        "UPDATE obligation_cycles SET state = 'Verified', verifier_user_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND cycle_id = ?3",
+        (T1, S1, CY1, U_VER),
+    )?;
+
+    // 3 & 4. permit_applications: Draft -> Berjalan kunci replaces_permit_id;
+    // menuju status akhir hanya state, issued_permit_id (khusus Terbit), dan metadata sinkronisasi.
+    conn.execute(
+        "INSERT INTO permit_applications (tenant_id, site_id, application_id, kind, title, state, ball_in_court, replaces_permit_id, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, 'Renewal', 'Perpanjangan', 'Draft', 'Internal', NULL, ?4, ?5)",
+        (T1, S1, APP1, D1, HLC),
+    )?;
+    assert!(
+        conn.execute(
+            "UPDATE permit_applications SET state = 'Berjalan', replaces_permit_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+            (T1, S1, APP1, P1),
+        )
+        .is_err()
+    );
+    conn.execute(
+        "UPDATE permit_applications SET state = 'Berjalan' WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+        (T1, S1, APP1),
+    )?;
+    assert!(
+        conn.execute(
+            "UPDATE permit_applications SET state = 'Terbit', issued_permit_id = ?4, title = 'Ubah' WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+            (T1, S1, APP1, P1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE permit_applications SET state = 'Ditolak', issued_permit_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+            (T1, S1, APP1, P1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE permit_applications SET state = 'Dibatalkan', issued_permit_id = ?4 WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+            (T1, S1, APP1, P1),
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "UPDATE permit_applications SET state = 'Ditolak', ball_in_court = 'Agency' WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+            (T1, S1, APP1),
+        )
+        .is_err()
+    );
+    // Jalur normal ke Terbit hanya mengubah state, issued_permit_id, dan metadata sinkronisasi.
+    conn.execute(
+        "UPDATE permit_applications SET state = 'Terbit', issued_permit_id = ?4, version = 3 WHERE tenant_id = ?1 AND site_id = ?2 AND application_id = ?3",
+        (T1, S1, APP1, P1),
+    )?;
+    Ok(())
+}

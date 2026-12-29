@@ -53,6 +53,7 @@ CREATE TABLE permit_applications (
     hlc_updated_at TEXT NOT NULL CHECK (length(trim(hlc_updated_at)) > 0),
     version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
     CHECK (state != 'Terbit' OR issued_permit_id IS NOT NULL),
+    CHECK (state NOT IN ('Ditolak', 'Dibatalkan') OR issued_permit_id IS NULL),
     PRIMARY KEY (tenant_id, site_id, application_id),
     FOREIGN KEY (tenant_id, site_id) REFERENCES sites(tenant_id, site_id),
     FOREIGN KEY (tenant_id, site_id, current_stage_id)
@@ -101,8 +102,21 @@ BEGIN
           OR NEW.metadata_json != OLD.metadata_json
       );
 
-    SELECT RAISE(ABORT, 'replaces_permit_id terkunci setelah keluar dari Draft')
-    WHERE OLD.state != 'Draft'
+    -- Saat berpindah menuju status akhir, hanya state, issued_permit_id (khusus Terbit),
+    -- dan metadata sinkronisasi yang boleh berubah.
+    SELECT RAISE(ABORT, 'kolom data tidak boleh diubah saat menuju status akhir')
+    WHERE OLD.state != NEW.state
+      AND NEW.state IN ('Terbit', 'Ditolak', 'Dibatalkan')
+      AND (
+          NEW.title != OLD.title
+          OR NEW.ball_in_court != OLD.ball_in_court
+          OR NEW.current_stage_id IS NOT OLD.current_stage_id
+          OR NEW.replaces_permit_id IS NOT OLD.replaces_permit_id
+          OR NEW.metadata_json != OLD.metadata_json
+      );
+
+    SELECT RAISE(ABORT, 'replaces_permit_id terkunci saat berpindah dari atau di luar Draft')
+    WHERE (OLD.state != 'Draft' OR NEW.state != 'Draft')
       AND NEW.replaces_permit_id IS NOT OLD.replaces_permit_id;
 END;
 
