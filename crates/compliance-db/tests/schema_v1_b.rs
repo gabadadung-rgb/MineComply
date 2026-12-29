@@ -99,6 +99,82 @@ fn seed_base(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn approve_document(
+    conn: &Connection,
+    doc_id: &str,
+    revision_no: i64,
+    content_hash: &[u8],
+) -> rusqlite::Result<()> {
+    let tpl_id = "01940000-0000-7000-8000-000000000201";
+    let dev_ver = "01940000-0000-7000-8000-000000000032";
+    let req_id = format!("req-{doc_id}-{revision_no}");
+    let dec_id = format!("dec-{doc_id}-{revision_no}");
+
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM workflow_templates WHERE tenant_id = ?1 AND site_id = ?2 AND template_id = ?3",
+        (T1, S1, tpl_id),
+        |r| r.get(0),
+    )?;
+    if exists == 0 {
+        conn.execute(
+            "INSERT INTO device_keys (tenant_id, device_id, user_id, label, signing_algorithm_id, signing_public_key, kem_algorithm_id, kem_public_key, origin_device_id, hlc_updated_at) \
+             VALUES (?1, ?2, ?3, 'Laptop Ver', 'ed25519+ml-dsa-65', X'11', 'x25519+ml-kem-768', X'22', ?2, ?4)",
+            (T1, dev_ver, U_VER, HLC),
+        )?;
+        conn.execute(
+            "INSERT INTO workflow_templates (tenant_id, site_id, template_id, code, name, origin_device_id, hlc_updated_at) \
+             VALUES (?1, ?2, ?3, 'DOC-STD', 'Approval Standar', ?4, ?5)",
+            (T1, S1, tpl_id, D1, HLC),
+        )?;
+        conn.execute(
+            "INSERT INTO workflow_template_steps (tenant_id, site_id, template_id, step_order, name, required_permission, origin_device_id, hlc_updated_at) \
+             VALUES (?1, ?2, ?3, 1, 'Manager', 'approval:sign', ?4, ?5)",
+            (T1, S1, tpl_id, D1, HLC),
+        )?;
+    }
+    conn.execute(
+        "INSERT INTO approval_requests (tenant_id, site_id, approval_request_id, template_id, target_document_id, requested_by_user_id, revision_no, content_hash, state, origin_device_id, hlc_updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'Pending', ?9, ?10)",
+        (
+            T1,
+            S1,
+            &req_id,
+            tpl_id,
+            doc_id,
+            U_PIC,
+            revision_no,
+            content_hash,
+            D1,
+            HLC,
+        ),
+    )?;
+    conn.execute(
+        "INSERT INTO approval_decisions (tenant_id, site_id, decision_id, approval_request_id, template_id, step_order, decided_by_user_id, device_id, authority, verdict, revision_no, content_hash, signature_algorithm_id, signature, decided_at_ms, origin_device_id, created_hlc) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, 'Final', 'Approve', ?8, ?9, 'ed25519+ml-dsa-65', X'AA', 1700000000000, ?7, ?10)",
+        (
+            T1,
+            S1,
+            &dec_id,
+            &req_id,
+            tpl_id,
+            U_VER,
+            dev_ver,
+            revision_no,
+            content_hash,
+            HLC,
+        ),
+    )?;
+    conn.execute(
+        "UPDATE approval_requests SET state = 'Disetujui' WHERE tenant_id = ?1 AND site_id = ?2 AND approval_request_id = ?3",
+        (T1, S1, &req_id),
+    )?;
+    conn.execute(
+        "UPDATE controlled_documents SET state = 'Approved' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
+        (T1, S1, doc_id),
+    )?;
+    Ok(())
+}
+
 #[test]
 fn permits_fts5_state_machine_dan_kunci_setelah_draft() -> TestResult {
     let conn = setup()?;
@@ -597,16 +673,16 @@ fn dokumen_nomor_surat_pengiriman_dan_tanda_terima() -> TestResult {
         .is_err()
     );
 
-    // Approve DOC1 & DOC2.
-    for doc in [DOC1, DOC2] {
+    // Approve DOC1 & DOC2 lewat alur approval sah (K3).
+    for (doc, rev, hash) in [
+        (DOC1, 2, b"\xAA\x01".as_slice()),
+        (DOC2, 1, b"\xBB\x01".as_slice()),
+    ] {
         conn.execute(
             "UPDATE controlled_documents SET state = 'InReview' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
             (T1, S1, doc),
         )?;
-        conn.execute(
-            "UPDATE controlled_documents SET state = 'Approved' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
-            (T1, S1, doc),
-        )?;
+        approve_document(&conn, doc, rev, hash)?;
     }
 
     // Setelah Approved, isi/revisi tidak boleh diubah.
@@ -919,11 +995,8 @@ fn penegakan_review_pr5_kunci_transisi_dan_konsistensi() -> TestResult {
             "gagal menolak: {sql}"
         );
     }
-    // Jalur normal InReview -> Approved tanpa ubah isi berhasil.
-    conn.execute(
-        "UPDATE controlled_documents SET state = 'Approved' WHERE tenant_id = ?1 AND site_id = ?2 AND document_id = ?3",
-        (T1, S1, DOC1),
-    )?;
+    // Jalur normal InReview -> Approved tanpa ubah isi berhasil (dengan approval sah K3).
+    approve_document(&conn, DOC1, 1, b"\xAA\x11")?;
 
     // 6. document_number_issuances: doc_series wajib sama dengan milik dokumennya (baik Provisional maupun Official).
     assert!(
