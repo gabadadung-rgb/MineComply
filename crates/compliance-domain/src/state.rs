@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::DomainError;
-use crate::ids::{DocumentId, UserId};
+use crate::ids::{UserId, VaultFileId};
 
 /// Tanggal kalender sebagai jumlah hari sejak 1970-01-01, menurut zona waktu site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -239,7 +239,7 @@ pub enum CheckResult {
 pub struct CheckProof {
     pub checked_by: UserId,
     pub checked_at: Timestamp,
-    pub evidence: DocumentId,
+    pub evidence: VaultFileId,
     pub result: CheckResult,
 }
 
@@ -283,7 +283,7 @@ pub struct ExpeditedStart {
     pub reason: RequiredText,
     pub authorized_by: UserId,
     pub authorization_form: AuthorizationForm,
-    pub authorization_evidence: Option<DocumentId>,
+    pub authorization_evidence: Option<VaultFileId>,
     pub area: RequiredText,
     pub actual_start_at: Timestamp,
     pub recorded_at: Timestamp,
@@ -354,7 +354,7 @@ impl ExpeditedWork {
     }
 
     #[must_use]
-    pub fn authorization_evidence(&self) -> Option<DocumentId> {
+    pub fn authorization_evidence(&self) -> Option<VaultFileId> {
         self.start.authorization_evidence
     }
 
@@ -362,7 +362,7 @@ impl ExpeditedWork {
     /// Boleh saat `Berjalan` atau `Dihentikan`, selama bukti masih kosong.
     pub fn attach_authorization_evidence(
         &mut self,
-        evidence: DocumentId,
+        evidence: VaultFileId,
     ) -> Result<(), DomainError> {
         if !matches!(
             self.state,

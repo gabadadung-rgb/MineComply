@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use compliance_domain::DomainError;
 use compliance_domain::blocker::{BlockerGraph, Node};
-use compliance_domain::ids::{DocumentId, PermitId, TenantId, UserId};
+use compliance_domain::ids::{PermitId, TenantId, UserId, VaultFileId};
 use compliance_domain::state::*;
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -110,7 +110,7 @@ fn proof(at: i64, result: CheckResult) -> CheckProof {
     CheckProof {
         checked_by: UserId::generate(),
         checked_at: Timestamp(at),
-        evidence: DocumentId::generate(),
+        evidence: VaultFileId::generate(),
         result,
     }
 }
@@ -191,7 +191,7 @@ fn k2a_pemeriksaan_wajib_sebelum_mulai() -> TestResult {
 
 #[test]
 fn k2a_transisi_dan_keterlambatan() -> TestResult {
-    let bukti_izin = DocumentId::generate();
+    let bukti_izin = VaultFileId::generate();
     let mut work = ExpeditedWork::start(start_input()?)?;
     assert!(!work.is_late(Day(17)));
     assert!(work.is_late(Day(18)));
@@ -239,7 +239,7 @@ fn k2a_penghentian_tidak_boleh_sebelum_mulai() -> TestResult {
     assert_eq!(berjalan.state(), ExpeditedState::Dihentikan);
 
     let mut diajukan = ExpeditedWork::start(ExpeditedStart {
-        authorization_evidence: Some(DocumentId::generate()),
+        authorization_evidence: Some(VaultFileId::generate()),
         ..start_input()?
     })?;
     diajukan.submit(Day(10))?;
@@ -284,8 +284,8 @@ fn k2a_penghentian_tidak_boleh_sebelum_mulai() -> TestResult {
 
 #[test]
 fn k2a_bukti_pemberi_izin_tertulis_dan_lisan() -> TestResult {
-    let bukti_awal = DocumentId::generate();
-    let bukti_lain = DocumentId::generate();
+    let bukti_awal = VaultFileId::generate();
+    let bukti_lain = VaultFileId::generate();
 
     // Tertulis wajib membawa bukti saat start.
     let tertulis_tanpa_bukti = ExpeditedStart {
