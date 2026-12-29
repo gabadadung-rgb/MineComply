@@ -84,7 +84,7 @@ Acuan keputusan M1: `Keputusan-M1.md`.
 - [ ] Dokumen yang terdampak sudah diperbarui.
 
 ## Keputusan Tertunda (dicatat dari skema v1)
-* **Sebelum M1:** cara mengoreksi salah ketik pada izin yang sudah `Active`; peninjauan lisensi `sqlcipher-src` di `deny.toml` saat memasang SQLCipher; verifikasi kode `EPSG:9470` (SRGI2013) dari `epsg.org`.
+* **Sebelum M1:** ~~cara mengoreksi salah ketik pada izin yang sudah `Active`~~ (sudah diputuskan di `Keputusan-M1.md` poin 1); peninjauan lisensi `sqlcipher-src` di `deny.toml` saat memasang SQLCipher; verifikasi kode `EPSG:9470` (SRGI2013) dari `epsg.org`.
 * **Sebelum M2:** `approval_decisions` saat ini mengikat penyetuju ke pemilik perangkat (`FK (tenant_id, decided_by_user_id, device_id) -> device_keys(tenant_id, user_id, device_id)`), sehingga persetujuan berjenjang tidak bisa dijalankan pada satu perangkat. Jangan diubah dulu di skema v1.
 * **Ditunda ke M3:** `enrollment_tokens`, `audit_site_anchors`, `key_requests`, metadata Tier 4, tabel *Regulatory Radar*, minimal dua pemegang kunci per kompartemen, peninjauan ulang trigger perangkat tercabut (`approval_decisions`, `audit_logs`) serta trigger versi kunci lama (`document_vault`) untuk sinkronisasi *offline*/karantina, dan PostgreSQL + PostGIS + RLS.
 

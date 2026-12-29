@@ -42,3 +42,12 @@
 ## 8. Penyimpanan PDF
 * **M1–M2:** PDF disimpan di laptop dalam *vault* terenkripsi, dengan *backup* terenkripsi ke NAS atau disk eksternal.
 * **M3:** penyimpanan dipindahkan ke server kantor (NAS).
+
+## 9. Folder virtual dan lampiran dokumen
+* Pengelompokan dokumen memakai **folder virtual** (*site*, kategori, lalu satu map per izin dengan subbagian).
+* Kategori bisa diatur per perusahaan.
+* Mendukung **folder pintar** (pengelompokan otomatis mengikuti aturan/filter tanpa memindahkan file asli).
+* Satu izin bisa memiliki banyak lampiran.
+* Versi lama tidak ditimpa (tetap tersimpan dan bisa dilihat).
+* Hak akses mengikuti kompartemen *vault*.
+* Ekspor dokumen hanya boleh dengan izin khusus dan wajib tercatat di *audit*.
