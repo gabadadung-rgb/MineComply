@@ -3,7 +3,7 @@
 Acuan desain: `Arsitektur.md`. Aturan kerja agent: `AGENTS.md`.
 Dokumen ini satu-satunya sumber untuk urutan dan status pekerjaan.
 
-**Posisi sekarang:** Langkah Awal, CI GitHub Actions (`windows-latest`), dan aturan K2A (validasi tanggal `stop` dan bukti pemberi izin) di `compliance-domain` selesai. Skema database v1 belum dibuat. Perbarui baris ini setiap kali irisan selesai.
+**Posisi sekarang:** Langkah Awal, CI GitHub Actions (`windows-latest`), aturan K2A di `compliance-domain`, dan skema database v1 SQLite (`0001`–`0009` di `compliance-db`, SQLite biasa — **dilarang** untuk data asli sebelum SQLCipher di M1) selesai. Belum ada UI, FFI, atau SQLCipher. Perbarui baris ini setiap kali irisan selesai.
 
 **Cara kerja:** tiap irisan (*slice*) dikerjakan utuh dari UI sampai database, bisa didemokan, dan lulus `scripts/gates.sh` sebelum lanjut. Satu irisan aktif pada satu waktu.
 
@@ -60,6 +60,11 @@ Dokumen ini satu-satunya sumber untuk urutan dan status pekerjaan.
 - [ ] `scripts/gates.sh` lulus.
 - [ ] Bug yang ditemukan sudah dilaporkan.
 - [ ] Dokumen yang terdampak sudah diperbarui.
+
+## Keputusan Tertunda (dicatat dari skema v1)
+* **Sebelum M1:** cara mengoreksi salah ketik pada izin yang sudah `Active`; peninjauan lisensi `sqlcipher-src` di `deny.toml` saat memasang SQLCipher; verifikasi kode `EPSG:9470` (SRGI2013) dari `epsg.org`.
+* **Sebelum M2:** `approval_decisions` saat ini mengikat penyetuju ke pemilik perangkat (`FK (tenant_id, decided_by_user_id, device_id) -> device_keys(tenant_id, user_id, device_id)`), sehingga persetujuan berjenjang tidak bisa dijalankan pada satu perangkat. Jangan diubah dulu di skema v1.
+* **Ditunda ke M3:** `enrollment_tokens`, `audit_site_anchors`, `key_requests`, metadata Tier 4, tabel *Regulatory Radar*, minimal dua pemegang kunci per kompartemen, peninjauan ulang trigger perangkat tercabut (`approval_decisions`, `audit_logs`) serta trigger versi kunci lama (`document_vault`) untuk sinkronisasi *offline*/karantina, dan PostgreSQL + PostGIS + RLS.
 
 ## Backlog Rilis (wajib sebelum *installer* pertama dibagikan)
 * `THIRD-PARTY-NOTICES`: teks lisensi dan atribusi semua dependensi.
