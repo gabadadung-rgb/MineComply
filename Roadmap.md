@@ -5,6 +5,25 @@ Dokumen ini satu-satunya sumber untuk urutan dan status pekerjaan.
 
 **Posisi sekarang:** Langkah Awal, CI GitHub Actions (`windows-latest`), aturan K2A di `compliance-domain`, dan skema database v1 SQLite (`0001`–`0009` di `compliance-db`, SQLite biasa — **dilarang** untuk data asli sebelum SQLCipher di M1) selesai. Belum ada UI, FFI, atau SQLCipher. Perbarui baris ini setiap kali irisan selesai.
 
+## Status Kemajuan
+
+- [x] Langkah Awal: repo, workspace, gates, hook commit
+- [x] Langkah Awal: compliance-domain dan aturan K2A
+- [x] CI GitHub Actions di Windows
+- [x] M0: diagram urutan dan keputusan desain (Keputusan-M0.md)
+- [x] M0: skema database v1 (0001-0009)
+- [ ] M1.1 Fondasi: SQLCipher, migrasi aman, algorithm_id, FFI, Avalonia
+- [ ] M1.2 Registri SK
+- [ ] M1.3 Kewajiban
+- [ ] M1.4 Impor Excel dengan dry-run
+- [ ] M1.5 Backup/restore lokal dan installer
+- [ ] M2 Alur kerja kantor
+- [ ] M3 Multi-user dan sinkronisasi
+- [ ] M4 Nilai tambah
+- [ ] M5 Komersial dan ekspansi
+
+Aturan: centang diberikan hanya setelah PR di-merge dan CI di `main` hijau. Item yang baru sebagian selesai tetap kosong, dengan catatan singkat.
+
 **Cara kerja:** tiap irisan (*slice*) dikerjakan utuh dari UI sampai database, bisa didemokan, dan lulus `scripts/gates.sh` sebelum lanjut. Satu irisan aktif pada satu waktu.
 
 **TTE fase awal:** tanda tangan internal aplikasi dipakai untuk integritas dan audit (bukan TTE tersertifikasi). Surat resmi ditandatangani di luar aplikasi dengan cara yang berlaku sekarang, lalu hasilnya diunggah.
